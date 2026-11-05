@@ -1,0 +1,28 @@
+{
+  "name": "sendme",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --format=esm --outfile=dist/main.js --external:gi://*",
+    "start": "npm run build && GSETTINGS_SCHEMA_DIR=. gjs -m dist/main.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@girs/adw-1": "^4.1.0",
+    "@girs/gio-2.0": "^4.1.0",
+    "@girs/gjs": "^4.1.0",
+    "@girs/glib-2.0": "^4.1.0",
+    "@girs/gtk-4.0": "^4.1.0",
+    "@girs/notify-0.7" : "^4.1.0",
+    "@types/node": "^26.1.2",
+    "esbuild": "^0.28.1",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@girs/giounix-2.0": "^4.1.0"
+  }
+}

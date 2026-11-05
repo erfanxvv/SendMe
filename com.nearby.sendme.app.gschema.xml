@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+ <schema id="com.nearby.sendme.app" path="/com/nearby/sendme/app/">
+    <key name="remember-login" type="b">
+      <default>false</default>
+    </key>
+     <key name="login-user" type="b">
+      <default>false</default>
+    </key>
+    <key name="access-token" type="s">
+      <default>""</default>
+    </key>
+    <key name="refresh-token" type="s">
+      <default>""</default>
+    </key>
+    <key name="username" type="s">
+      <default>""</default>
+    </key>
+    <key name="device-name" type="s">
+      <default>"SendMe"</default>
+    </key>
+    <key name="download-dir" type="s">
+      <default>"$HOME/Downloads/SendMe"</default>
+    </key>
+    <key name="last-page" type="s">
+      <default>"home"</default>
+    </key>
+  </schema>
+</schemalist>

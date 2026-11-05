@@ -1,0 +1,19 @@
+ {
+  "compilerOptions": {
+    "target": "ES2022",
+     "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "types": [
+      "@girs/gjs",
+      "@girs/gtk-4.0",
+      "@girs/adw-1",
+      "@girs/gio-2.0",
+      "@girs/giounix-2.0",
+      "@girs/notify-0.7",
+       "node"
+    ]
+  },
+    "include": ["src/**/*"]
+}

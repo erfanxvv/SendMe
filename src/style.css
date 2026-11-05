@@ -1,0 +1,60 @@
+/* Login Dialog Styles */
+.warning-box {
+  background: alpha(#f58823, 0.08);
+  border: 1px solid alpha(#f58823, 0.2);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 8px 24px;
+}
+
+.warning-icon {
+  color: #f58823;
+}
+
+.warning-text {
+  color: #f58823;
+  font-weight: 500;
+}
+
+.rounded {
+  border-radius: 8px;
+}
+
+.pill {
+  border-radius: 20px;
+  padding: 4px 16px;
+}
+
+.accent {
+  color: #57b397;
+}
+
+.dim-label {
+  opacity: 0.7;
+}
+
+.caption {
+  font-size: 0.9em;
+}
+
+.error {
+  color: #b86d6d;
+}
+
+.title-1 {
+  font-size: 2.0em;
+  font-weight: 600;
+}
+
+/* Card style for better visual */
+.card {
+  background: alpha(currentColor, 0.03);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+/* Entry focus style */
+entry:focus {
+  border-color: #57b397;
+  box-shadow: 0 0 0 2px alpha(#57b397, 0.3);
+}

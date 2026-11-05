@@ -1,0 +1,4810 @@
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
+var __commonJS = (cb, mod) => function __require() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+
+// node_modules/@girs/adw-1/adw-1.js
+import Adw from "gi://Adw?version=1";
+var adw_1_default;
+var init_adw_1 = __esm({
+  "node_modules/@girs/adw-1/adw-1.js"() {
+    adw_1_default = Adw;
+  }
+});
+
+// node_modules/@girs/adw-1/index.js
+var adw_1_default2;
+var init_adw_12 = __esm({
+  "node_modules/@girs/adw-1/index.js"() {
+    init_adw_1();
+    adw_1_default2 = adw_1_default;
+  }
+});
+
+// src/Pages/call.ts
+import Gtk from "gi://Gtk?version=4.0";
+import GLib from "gi://GLib?version=2.0";
+import Gio from "gi://Gio?version=2.0";
+import GObject from "gi://GObject?version=2.0";
+var CallDialogImpl, CallDialog;
+var init_call = __esm({
+  "src/Pages/call.ts"() {
+    "use strict";
+    init_adw_12();
+    CallDialogImpl = class extends adw_1_default2.Window {
+      statusLabel;
+      numberLabel;
+      timerLabel;
+      endButton;
+      answerButton;
+      dialingTimeoutId = null;
+      timerIntervalId = null;
+      connectedAt = null;
+      ringProcess = null;
+      ringLoopTimeoutId = null;
+      constructor(parent, phoneNumber) {
+        super({
+          transient_for: parent,
+          modal: true,
+          title: "Call",
+          default_width: 360,
+          default_height: 260,
+          resizable: false
+        });
+        const toolbarView = new adw_1_default2.ToolbarView();
+        const headerBar = new adw_1_default2.HeaderBar();
+        toolbarView.add_top_bar(headerBar);
+        const content = new Gtk.Box({
+          orientation: Gtk.Orientation.VERTICAL,
+          spacing: 16,
+          margin_top: 24,
+          margin_bottom: 24,
+          margin_start: 24,
+          margin_end: 24,
+          valign: Gtk.Align.CENTER,
+          halign: Gtk.Align.FILL
+        });
+        const avatar = new Gtk.Image({
+          icon_name: "avatar-default-symbolic",
+          pixel_size: 72,
+          halign: Gtk.Align.CENTER
+        });
+        this.numberLabel = new Gtk.Label({
+          label: phoneNumber,
+          halign: Gtk.Align.CENTER
+        });
+        this.numberLabel.add_css_class("title-2");
+        this.statusLabel = new Gtk.Label({
+          label: "Dialing...",
+          halign: Gtk.Align.CENTER
+        });
+        this.statusLabel.add_css_class("dim-label");
+        this.timerLabel = new Gtk.Label({
+          label: "00:00",
+          halign: Gtk.Align.CENTER,
+          visible: false
+        });
+        this.timerLabel.add_css_class("title-3");
+        const actions = new Gtk.Box({
+          orientation: Gtk.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk.Align.CENTER,
+          margin_top: 12
+        });
+        this.answerButton = new Gtk.Button({
+          icon_name: "call-start-symbolic",
+          css_classes: ["suggested-action", "circular"],
+          tooltip_text: "Connect"
+        });
+        this.endButton = new Gtk.Button({
+          icon_name: "call-stop-symbolic",
+          css_classes: ["destructive-action", "circular"],
+          tooltip_text: "End call"
+        });
+        this.answerButton.connect("clicked", () => {
+          this.connectCall();
+        });
+        this.endButton.connect("clicked", () => {
+          this.close();
+        });
+        actions.append(this.answerButton);
+        actions.append(this.endButton);
+        content.append(avatar);
+        content.append(this.numberLabel);
+        content.append(this.statusLabel);
+        content.append(this.timerLabel);
+        content.append(actions);
+        toolbarView.set_content(content);
+        this.set_content(toolbarView);
+        this.connect("close-request", () => {
+          this.cleanup();
+          return false;
+        });
+        this.startDialing();
+      }
+      startDialing() {
+        this.statusLabel.set_label("Dialing...");
+        this.timerLabel.set_visible(false);
+        this.answerButton.set_visible(true);
+        this.playDialingSound();
+        this.dialingTimeoutId = GLib.timeout_add_seconds(
+          GLib.PRIORITY_DEFAULT,
+          15,
+          () => {
+            this.connectCall();
+            this.dialingTimeoutId = null;
+            return GLib.SOURCE_REMOVE;
+          }
+        );
+      }
+      connectCall() {
+        if (this.dialingTimeoutId !== null) {
+          GLib.source_remove(this.dialingTimeoutId);
+          this.dialingTimeoutId = null;
+        }
+        this.stopDialingSound();
+        this.statusLabel.set_label("Connected");
+        this.timerLabel.set_visible(true);
+        this.answerButton.set_visible(false);
+        this.connectedAt = Math.floor(Date.now() / 1e3);
+        this.updateTimer();
+        this.timerIntervalId = GLib.timeout_add_seconds(
+          GLib.PRIORITY_DEFAULT,
+          1,
+          () => {
+            this.updateTimer();
+            return GLib.SOURCE_CONTINUE;
+          }
+        );
+      }
+      updateTimer() {
+        if (this.connectedAt === null) {
+          this.timerLabel.set_label("00:00");
+          return;
+        }
+        const now = Math.floor(Date.now() / 1e3);
+        const elapsed = now - this.connectedAt;
+        const minutes = Math.floor(elapsed / 60).toString().padStart(2, "0");
+        const seconds = (elapsed % 60).toString().padStart(2, "0");
+        this.timerLabel.set_label(`${minutes}:${seconds}`);
+      }
+      playDialingSound() {
+        this.playOneDialingSound();
+        this.ringLoopTimeoutId = GLib.timeout_add_seconds(
+          GLib.PRIORITY_DEFAULT,
+          3,
+          () => {
+            this.playOneDialingSound();
+            return GLib.SOURCE_CONTINUE;
+          }
+        );
+      }
+      playOneDialingSound() {
+        const commands = [
+          ["canberra-gtk-play", "-i", "phone-incoming-call"],
+          ["paplay", "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"],
+          ["aplay", "/usr/share/sounds/alsa/Front_Center.wav"]
+        ];
+        for (const command of commands) {
+          try {
+            this.ringProcess = Gio.Subprocess.new(command, Gio.SubprocessFlags.NONE);
+            return;
+          } catch {
+          }
+        }
+      }
+      stopDialingSound() {
+        if (!this.ringProcess) {
+          return;
+        }
+        try {
+          this.ringProcess.force_exit();
+        } catch {
+        }
+        this.ringProcess = null;
+      }
+      cleanup() {
+        if (this.dialingTimeoutId !== null) {
+          GLib.source_remove(this.dialingTimeoutId);
+          this.dialingTimeoutId = null;
+        }
+        if (this.timerIntervalId !== null) {
+          GLib.source_remove(this.timerIntervalId);
+          this.timerIntervalId = null;
+        }
+        this.stopDialingSound();
+      }
+    };
+    CallDialog = GObject.registerClass(CallDialogImpl);
+  }
+});
+
+// src/Pages/phone-page.ts
+import Gtk2 from "gi://Gtk?version=4.0";
+var PhonePage;
+var init_phone_page = __esm({
+  "src/Pages/phone-page.ts"() {
+    "use strict";
+    init_adw_12();
+    init_call();
+    PhonePage = class {
+      constructor(parentWindow) {
+        this.parentWindow = parentWindow;
+      }
+      parentWindow;
+      createPhonePage() {
+        const page = new adw_1_default2.PreferencesPage();
+        const dialerGroup = new adw_1_default2.PreferencesGroup({
+          title: "Quick Dial"
+        });
+        const numberRow = new adw_1_default2.EntryRow({
+          title: "Phone Number"
+        });
+        const callButton = new Gtk2.Button({
+          icon_name: "call-start-symbolic",
+          css_classes: ["success", "circular"],
+          valign: Gtk2.Align.CENTER
+        });
+        callButton.connect("clicked", () => {
+          const phoneNumber = numberRow.text.trim();
+          if (!phoneNumber) {
+            return;
+          }
+          const dialog = new CallDialog(this.parentWindow, phoneNumber);
+          dialog.present();
+        });
+        numberRow.add_suffix(callButton);
+        dialerGroup.add(numberRow);
+        const historyGroup = new adw_1_default2.PreferencesGroup({
+          title: "Call History"
+        });
+        const call1 = new adw_1_default2.ActionRow({
+          title: "Reza",
+          subtitle: "Incoming \u2022 Today, 11:30 AM"
+        });
+        const iconCall1 = new Gtk2.Image({
+          icon_name: "call-incoming-symbolic",
+          css_classes: ["success"]
+        });
+        call1.add_prefix(iconCall1);
+        const call2 = new adw_1_default2.ActionRow({
+          title: "0987654321",
+          subtitle: "Missed \u2022 Yesterday"
+        });
+        const iconCall2 = new Gtk2.Image({
+          icon_name: "call-missed-symbolic",
+          css_classes: ["error"]
+        });
+        call2.add_prefix(iconCall2);
+        const call3 = new adw_1_default2.ActionRow({
+          title: "Sarah",
+          subtitle: "Outgoing \u2022 2 days ago"
+        });
+        const iconCall3 = new Gtk2.Image({
+          icon_name: "call-outgoing-symbolic"
+        });
+        call3.add_prefix(iconCall3);
+        historyGroup.add(call1);
+        historyGroup.add(call2);
+        historyGroup.add(call3);
+        page.add(dialerGroup);
+        page.add(historyGroup);
+        return page;
+      }
+    };
+  }
+});
+
+// node_modules/@girs/gio-2.0/gio-2.0.js
+import Gio2 from "gi://Gio?version=2.0";
+var gio_2_0_default;
+var init_gio_2_0 = __esm({
+  "node_modules/@girs/gio-2.0/gio-2.0.js"() {
+    gio_2_0_default = Gio2;
+  }
+});
+
+// node_modules/@girs/gio-2.0/index.js
+var gio_2_default;
+var init_gio_2 = __esm({
+  "node_modules/@girs/gio-2.0/index.js"() {
+    init_gio_2_0();
+    gio_2_default = gio_2_0_default;
+  }
+});
+
+// node_modules/@girs/notify-0.7/notify-0.7.js
+import Notify from "gi://Notify?version=0.7";
+var notify_0_7_default;
+var init_notify_0_7 = __esm({
+  "node_modules/@girs/notify-0.7/notify-0.7.js"() {
+    notify_0_7_default = Notify;
+  }
+});
+
+// node_modules/@girs/notify-0.7/index.js
+var notify_0_default;
+var init_notify_0 = __esm({
+  "node_modules/@girs/notify-0.7/index.js"() {
+    init_notify_0_7();
+    notify_0_default = notify_0_7_default;
+  }
+});
+
+// node_modules/@girs/glib-2.0/glib-2.0.js
+import GLib2 from "gi://GLib?version=2.0";
+var glib_2_0_default;
+var init_glib_2_0 = __esm({
+  "node_modules/@girs/glib-2.0/glib-2.0.js"() {
+    glib_2_0_default = GLib2;
+  }
+});
+
+// node_modules/@girs/glib-2.0/index.js
+var glib_2_default;
+var init_glib_2 = __esm({
+  "node_modules/@girs/glib-2.0/index.js"() {
+    init_glib_2_0();
+    glib_2_default = glib_2_0_default;
+  }
+});
+
+// src/Core/FileManager.ts
+import GLib3 from "gi://GLib";
+var FileManager;
+var init_FileManager = __esm({
+  "src/Core/FileManager.ts"() {
+    "use strict";
+    init_gio_2();
+    FileManager = class {
+      root;
+      constructor() {
+        const downloads = GLib3.get_user_special_dir(GLib3.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib3.get_home_dir();
+        this.root = `${downloads}/SendMe`;
+        this.createFolders();
+      }
+      createFolders() {
+        ["", "/Pictures", "/Videos", "/Audio", "/Other"].forEach((folder) => {
+          GLib3.mkdir_with_parents(this.root + folder, 493);
+        });
+      }
+      folderForMime(mime) {
+        if (mime.startsWith("image/")) return "Pictures";
+        if (mime.startsWith("video/")) return "Videos";
+        if (mime.startsWith("audio/")) return "Audio";
+        return "Other";
+      }
+      saveFileStream(name, mime, input, size) {
+        const folder = this.folderForMime(mime);
+        const path = `${this.root}/${folder}/${name}`;
+        const file = gio_2_default.File.new_for_path(path);
+        const output = file.replace(
+          null,
+          false,
+          gio_2_default.FileCreateFlags.NONE,
+          null
+        );
+        let received = 0;
+        while (received < size) {
+          const chunk = input.read_bytes(
+            Math.min(
+              64 * 1024,
+              size - received
+            ),
+            null
+          );
+          const bytes = chunk.toArray();
+          if (bytes.length === 0)
+            break;
+          output.write_all(
+            bytes,
+            null
+          );
+          received += bytes.length;
+          print(
+            `${name} ${received}/${size}`
+          );
+        }
+        output.close(null);
+        return path;
+      }
+      getHistory() {
+        const result = [];
+        ["Pictures", "Videos", "Audio", "Other"].forEach((folder) => {
+          const dir = gio_2_default.File.new_for_path(`${this.root}/${folder}`);
+          const iter = dir.enumerate_children(
+            "standard::*",
+            gio_2_default.FileQueryInfoFlags.NONE,
+            null
+          );
+          let info;
+          while (info = iter.next_file(null)) {
+            result.push({
+              name: info.get_name(),
+              path: `${this.root}/${folder}/${info.get_name()}`,
+              size: info.get_size(),
+              type: folder
+            });
+          }
+        });
+        return result;
+      }
+    };
+  }
+});
+
+// src/Core/TcpClient.ts
+var TcpClient;
+var init_TcpClient = __esm({
+  "src/Core/TcpClient.ts"() {
+    "use strict";
+    init_gio_2();
+    init_notify_0();
+    init_glib_2();
+    init_FileManager();
+    TcpClient = class _TcpClient {
+      static COMMAND_PORT = 45456;
+      static FILE_PORT = 45455;
+      static BUFFER_SIZE = 64 * 1024;
+      static notifyInitialized = false;
+      fileService = null;
+      device = null;
+      fileReceivedCallbacks = [];
+      transferErrorCallbacks = [];
+      fileManager;
+      constructor(device) {
+        if (device) {
+          this.device = device;
+        }
+        this.fileManager = new FileManager();
+        this.initializeNotifications();
+      }
+      // ============================================================
+      // INITIALIZATION
+      // ============================================================
+      initializeNotifications() {
+        if (!_TcpClient.notifyInitialized) {
+          notify_0_default.init("SendMe");
+          _TcpClient.notifyInitialized = true;
+        }
+      }
+      setDevice(device) {
+        this.device = device;
+      }
+      getDevice() {
+        return this.device;
+      }
+      // ============================================================
+      // RECEIVE EVENTS
+      // ============================================================
+      onFileReceived(callback) {
+        this.fileReceivedCallbacks.push(callback);
+        return () => {
+          const index = this.fileReceivedCallbacks.indexOf(callback);
+          if (index >= 0) {
+            this.fileReceivedCallbacks.splice(index, 1);
+          }
+        };
+      }
+      onTransferError(callback) {
+        this.transferErrorCallbacks.push(callback);
+        return () => {
+          const index = this.transferErrorCallbacks.indexOf(callback);
+          if (index >= 0) {
+            this.transferErrorCallbacks.splice(index, 1);
+          }
+        };
+      }
+      emitFileReceived(file) {
+        for (const callback of [...this.fileReceivedCallbacks]) {
+          try {
+            callback(file);
+          } catch (error) {
+            console.error("File received callback error:", error);
+          }
+        }
+      }
+      emitTransferError(error) {
+        for (const callback of [...this.transferErrorCallbacks]) {
+          try {
+            callback(error);
+          } catch (callbackError) {
+            console.error("Transfer error callback failed:", callbackError);
+          }
+        }
+      }
+      // ============================================================
+      // START RECEIVE SERVER
+      // ============================================================
+      startFileServer() {
+        if (this.fileService) {
+          console.log("TCP file server is already running");
+          return;
+        }
+        try {
+          const service = new gio_2_default.SocketService();
+          service.add_inet_port(_TcpClient.FILE_PORT, null);
+          service.connect(
+            "incoming",
+            (_service, connection) => {
+              console.log("Incoming TCP file connection");
+              this.handleIncomingConnection(connection);
+              return true;
+            }
+          );
+          service.start();
+          this.fileService = service;
+          console.log(`TCP file server listening on port ${_TcpClient.FILE_PORT}`);
+        } catch (error) {
+          console.error("Failed to start TCP file server:", error);
+          throw error;
+        }
+      }
+      stopFileServer() {
+        if (!this.fileService) {
+          return;
+        }
+        try {
+          this.fileService.stop();
+        } catch (error) {
+          console.error("Failed to stop TCP file server:", error);
+        }
+        this.fileService = null;
+        console.log("TCP file server stopped");
+      }
+      isFileServerRunning() {
+        return this.fileService !== null;
+      }
+      // ============================================================
+      // INCOMING TRANSFER
+      // ============================================================
+      handleIncomingConnection(connection) {
+        try {
+          const input = connection.get_input_stream();
+          const fileCount = this.readInt(input);
+          if (fileCount < 0 || fileCount > 1e4) {
+            throw new Error(`Invalid file count received: ${fileCount}`);
+          }
+          console.log(`Incoming transfer contains ${fileCount} file(s)`);
+          for (let i = 0; i < fileCount; i++) {
+            const name = this.readString(input);
+            const mime = this.readString(input);
+            const size = this.readLong(input);
+            if (size < 0) {
+              throw new Error(`Invalid file size for "${name}"`);
+            }
+            const receivedFile = this.saveReceivedFile(name, mime, input, size);
+            console.log(`Received successfully: ${receivedFile.path}`);
+            this.emitFileReceived(receivedFile);
+            this.showFileReceivedNotification(receivedFile);
+          }
+          console.log("Incoming transfer finished");
+        } catch (error) {
+          const normalizedError = error instanceof Error ? error : new Error(String(error));
+          console.error("Error receiving files:", normalizedError);
+          this.emitTransferError(normalizedError);
+        } finally {
+          try {
+            connection.close(null);
+          } catch (error) {
+            console.warn("Error closing incoming connection:", error);
+          }
+        }
+      }
+      // ============================================================
+      // SAVE RECEIVED FILE
+      // ============================================================
+      saveReceivedFile(originalName, mime, input, size) {
+        const safeName = this.sanitizeFileName(originalName);
+        const filePath = this.fileManager.saveFileStream(
+          safeName,
+          mime,
+          input,
+          size
+        );
+        return {
+          name: safeName,
+          path: filePath,
+          mime,
+          size,
+          receivedAt: Date.now()
+        };
+      }
+      sanitizeFileName(name) {
+        const basename = glib_2_default.path_get_basename(name);
+        if (!basename || basename === "." || basename === "..") {
+          return "received-file";
+        }
+        return basename.replace(/[\x00-\x1F\x7F]/g, "_");
+      }
+      getUniqueFilePath(directory, fileName) {
+        const originalPath = glib_2_default.build_filenamev([directory, fileName]);
+        const originalFile = gio_2_default.File.new_for_path(originalPath);
+        if (!originalFile.query_exists(null)) {
+          return originalPath;
+        }
+        const dotIndex = fileName.lastIndexOf(".");
+        let baseName;
+        let extension;
+        if (dotIndex > 0 && dotIndex < fileName.length - 1) {
+          baseName = fileName.substring(0, dotIndex);
+          extension = fileName.substring(dotIndex);
+        } else {
+          baseName = fileName;
+          extension = "";
+        }
+        let counter = 1;
+        while (true) {
+          const candidateName = `${baseName} (${counter})${extension}`;
+          const candidatePath = glib_2_default.build_filenamev([directory, candidateName]);
+          const candidate = gio_2_default.File.new_for_path(candidatePath);
+          if (!candidate.query_exists(null)) {
+            return candidatePath;
+          }
+          counter++;
+        }
+      }
+      // ============================================================
+      // NOTIFICATION
+      // ============================================================
+      showFileReceivedNotification(file) {
+        try {
+          const notification = new notify_0_default.Notification({
+            summary: "File Received",
+            body: `${file.name}
+${glib_2_default.format_size(file.size)}`
+          });
+          notification.add_action(
+            "open",
+            "Open Folder",
+            () => {
+              try {
+                const directory = glib_2_default.path_get_dirname(file.path);
+                gio_2_default.AppInfo.launch_default_for_uri(`file://${directory}`, null);
+              } catch (error) {
+                console.error("Failed to open download directory:", error);
+              }
+            },
+            null
+          );
+          notification.show();
+        } catch (error) {
+          console.error("Failed to show notification:", error);
+        }
+      }
+      // ============================================================
+      // SEND FILES
+      // ============================================================
+      async sendFiles(files) {
+        if (!this.device) {
+          throw new Error("No device set. Call setDevice() first.");
+        }
+        if (files.length === 0) {
+          return;
+        }
+        let connection = null;
+        try {
+          const client = new gio_2_default.SocketClient();
+          console.log(`CONNECTING TO ${this.device.ip}:${_TcpClient.FILE_PORT}`);
+          connection = await this.connectToHost(
+            client,
+            this.device.ip,
+            _TcpClient.FILE_PORT
+          );
+          console.log(`CONNECTED TO ${this.device.ip}:${_TcpClient.FILE_PORT}`);
+          const output = connection.get_output_stream();
+          console.log(`WRITING FILE COUNT: ${files.length}`);
+          this.writeInt(output, files.length);
+          console.log(`FILE COUNT WRITTEN`);
+          for (const file of files) {
+            const info = file.query_info(
+              "standard::size,standard::content-type",
+              gio_2_default.FileQueryInfoFlags.NONE,
+              null
+            );
+            const name = file.get_basename() ?? "unknown";
+            const mime = info.get_content_type() ?? "application/octet-stream";
+            const size = info.get_size();
+            console.log(`Sending ${name} (${glib_2_default.format_size(size)})`);
+            console.log(`WRITING NAME: ${name}`);
+            this.writeString(output, name);
+            console.log(`WRITING MIME: ${mime}`);
+            this.writeString(output, mime);
+            console.log(`WRITING SIZE: ${size}`);
+            this.writeLong(output, size);
+            console.log(`METADATA WRITTEN`);
+            console.log(`OPENING FILE: ${name}`);
+            const input = file.read(null);
+            console.log(`FILE OPENED: ${name}`);
+            try {
+              let remaining = size;
+              let sent = 0;
+              while (remaining > 0) {
+                const chunkSize = Math.min(_TcpClient.BUFFER_SIZE, remaining);
+                console.log(
+                  `READING ${chunkSize} BYTES | sent=${sent} remaining=${remaining}`
+                );
+                const bytes = input.read_bytes(chunkSize, null);
+                console.log(`READ RETURNED`);
+                const data = bytes.get_data();
+                console.log(`DATA LENGTH: ${data ? data.length : "null"}`);
+                if (!data || data.length === 0) {
+                  throw new Error(`Unexpected end of file while reading "${name}"`);
+                }
+                console.log(`WRITING ${data.length} BYTES`);
+                output.write_all(data, null);
+                console.log(`WRITE RETURNED`);
+                sent += data.length;
+                remaining -= data.length;
+                console.log(`PROGRESS: ${sent}/${size}`);
+              }
+            } finally {
+              console.log(`CLOSING INPUT: ${name}`);
+              input.close(null);
+              console.log(`INPUT CLOSED: ${name}`);
+            }
+            console.log(`Finished sending ${name}`);
+          }
+          console.log("All files sent successfully");
+        } catch (error) {
+          console.error("Failed to send files:", error);
+          throw error;
+        } finally {
+          if (connection) {
+            try {
+              console.log("CLOSING TCP CONNECTION");
+              connection.close(null);
+              console.log("TCP CONNECTION CLOSED");
+            } catch (error) {
+              console.warn("Error closing send connection:", error);
+            }
+          }
+        }
+      }
+      // ============================================================
+      // COMMAND TCP
+      // ============================================================
+      async getSmsList() {
+        if (!this.device) {
+          throw new Error("No device set. Call setDevice() first.");
+        }
+        const response = await this.sendCommand("GET_SMS");
+        const json = JSON.parse(response);
+        if (!json.ok) {
+          throw new Error(json.error ?? "SMS request failed");
+        }
+        return json.messages;
+      }
+      async sendCommand(command) {
+        if (!this.device) {
+          throw new Error("No device set. Call setDevice() first.");
+        }
+        let connection = null;
+        try {
+          const client = new gio_2_default.SocketClient();
+          connection = client.connect_to_host(
+            this.device.ip,
+            _TcpClient.COMMAND_PORT,
+            null
+          );
+          const input = connection.get_input_stream();
+          const output = connection.get_output_stream();
+          this.writeBytes(
+            output,
+            new TextEncoder().encode(command + "\n")
+          );
+          let response = "";
+          while (true) {
+            const line = this.readLine(input);
+            if (line === "") break;
+            response += line;
+          }
+          return response;
+        } finally {
+          try {
+            connection?.close(null);
+          } catch {
+          }
+        }
+      }
+      // ============================================================
+      // CONNECTION
+      // ============================================================
+      connectToHost(client, ip, port) {
+        return new Promise((resolve, reject) => {
+          client.connect_to_host_async(
+            ip,
+            port,
+            null,
+            (source, result) => {
+              try {
+                resolve(source.connect_to_host_finish(result));
+              } catch (error) {
+                reject(
+                  new Error(`Connection failed (${ip}:${port}): ${error}`)
+                );
+              }
+            }
+          );
+        });
+      }
+      async readLineAsync(input) {
+        const result = [];
+        while (result.length < 1024 * 1024) {
+          const bytes = await this.readBytesAsync(input, 1);
+          if (bytes.length === 0 || bytes[0] === 10) {
+            break;
+          }
+          result.push(bytes[0]);
+        }
+        if (result.length >= 1024 * 1024) {
+          throw new Error("Response header is too large");
+        }
+        return new TextDecoder().decode(
+          new Uint8Array(result)
+        ).replace(/\r$/, "");
+      }
+      readBytesAsync(input, size) {
+        return new Promise((resolve, reject) => {
+          input.read_bytes_async(
+            size,
+            glib_2_default.PRIORITY_DEFAULT,
+            null,
+            (source, result) => {
+              try {
+                const bytes = source.read_bytes_finish(result);
+                resolve(bytes.get_data());
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      writeBytes(output, data) {
+        output.write_all(data, null);
+      }
+      writeBytesAsync(output, data) {
+        return new Promise((resolve, reject) => {
+          output.write_all_async(
+            data,
+            glib_2_default.PRIORITY_DEFAULT,
+            null,
+            (source, result) => {
+              try {
+                source.write_all_finish(result);
+                resolve();
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      // ============================================================
+      // BINARY PROTOCOL
+      // ============================================================
+      readExact(input, size) {
+        const result = new Uint8Array(size);
+        let totalRead = 0;
+        while (totalRead < size) {
+          const bytes = input.read_bytes(size - totalRead, null);
+          const data = bytes.get_data();
+          if (!data || data.length === 0) {
+            throw new Error(`Unexpected end of stream (${totalRead}/${size})`);
+          }
+          result.set(data, totalRead);
+          totalRead += data.length;
+        }
+        return result;
+      }
+      readInt(input) {
+        const data = this.readExact(input, 4);
+        return new DataView(data.buffer, data.byteOffset, data.byteLength).getInt32(
+          0,
+          false
+        );
+      }
+      readLong(input) {
+        const data = this.readExact(input, 8);
+        const value = new DataView(
+          data.buffer,
+          data.byteOffset,
+          data.byteLength
+        ).getBigInt64(0, false);
+        const number = Number(value);
+        if (!Number.isSafeInteger(number)) {
+          throw new Error(`File size is too large: ${value}`);
+        }
+        return number;
+      }
+      readString(input) {
+        const length = this.readInt(input);
+        if (length < 0 || length > 1024 * 1024) {
+          throw new Error(`Invalid string length: ${length}`);
+        }
+        const data = this.readExact(input, length);
+        return new TextDecoder().decode(data);
+      }
+      readLine(input) {
+        const result = [];
+        while (true) {
+          const bytes = input.read_bytes(1, null).get_data();
+          if (!bytes || bytes.length === 0) {
+            break;
+          }
+          if (bytes[0] === 10) {
+            break;
+          }
+          result.push(bytes[0]);
+        }
+        return new TextDecoder().decode(new Uint8Array(result));
+      }
+      writeInt(output, value) {
+        const buffer = new ArrayBuffer(4);
+        new DataView(buffer).setInt32(0, value, false);
+        output.write_all(new Uint8Array(buffer), null);
+      }
+      writeLong(output, value) {
+        const buffer = new ArrayBuffer(8);
+        new DataView(buffer).setBigInt64(0, BigInt(value), false);
+        output.write_all(new Uint8Array(buffer), null);
+      }
+      writeString(output, value) {
+        const data = new TextEncoder().encode(value);
+        this.writeInt(output, data.length);
+        output.write_all(data, null);
+      }
+      // ---------------- MUSIC ----------------
+      async getMusicList() {
+        const response = await this.sendCommand("GET_MUSIC");
+        const json = JSON.parse(response);
+        if (!json.ok) {
+          throw new Error(json.error ?? "Failed to get music list");
+        }
+        return json.songs;
+      }
+      async playMusicOnPhone(id) {
+        const response = await this.sendCommand(`PLAY_MUSIC ${id}`);
+        const json = JSON.parse(response);
+        if (!json.ok) {
+          throw new Error(json.error ?? "Failed to play music on phone");
+        }
+      }
+      /**
+       * Downloads an audio stream from Android into a temporary file.
+       * The returned path can be opened by GStreamer.
+       */
+      async downloadMusic(id) {
+        return this.downloadMusicResource(`STREAM_MUSIC ${id}`, `song-${id}`);
+      }
+      /**
+       * Downloads album artwork into a temporary image file.
+       */
+      async downloadMusicCover(albumId) {
+        return this.downloadMusicResource(
+          `STREAM_COVER ${albumId}`,
+          `cover-${albumId}`
+        );
+      }
+      async downloadMusicResource(command, filename) {
+        if (!this.device) {
+          throw new Error("No device connected");
+        }
+        let connection = null;
+        try {
+          const client = new gio_2_default.SocketClient();
+          connection = await this.connectToHost(
+            client,
+            this.device.ip,
+            _TcpClient.COMMAND_PORT
+          );
+          const input = connection.get_input_stream();
+          const output = connection.get_output_stream();
+          await this.writeBytesAsync(
+            output,
+            new TextEncoder().encode(command + "\n")
+          );
+          const headerLine = await this.readLineAsync(input);
+          if (!headerLine) {
+            throw new Error("Android returned an empty stream response");
+          }
+          const header = JSON.parse(headerLine);
+          if (!header.ok) {
+            throw new Error(header.error ?? "Android stream failed");
+          }
+          const size = Number(header.size);
+          const mimeType = String(header.mimeType ?? "application/octet-stream");
+          if (!Number.isSafeInteger(size) || size <= 0 || size > 512 * 1024 * 1024) {
+            throw new Error("Invalid or unsupported stream size");
+          }
+          const data = await this.readBinaryPayload(input, size);
+          const extension = this.getMusicExtension(mimeType);
+          const path = glib_2_default.build_filenamev([
+            glib_2_default.get_tmp_dir(),
+            `sendme-${filename}-${Date.now()}.${extension}`
+          ]);
+          glib_2_default.file_set_contents(path, data);
+          return {
+            path,
+            mimeType,
+            size
+          };
+        } finally {
+          try {
+            connection?.close(null);
+          } catch {
+          }
+        }
+      }
+      async readBinaryPayload(input, expectedSize) {
+        const result = new Uint8Array(expectedSize);
+        let offset = 0;
+        while (offset < expectedSize) {
+          const chunkSize = Math.min(
+            64 * 1024,
+            expectedSize - offset
+          );
+          const chunk = await this.readBytesAsync(
+            input,
+            chunkSize
+          );
+          if (chunk.length === 0) {
+            throw new Error(
+              `Incomplete stream: ${offset}/${expectedSize} bytes`
+            );
+          }
+          result.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return result;
+      }
+      getMusicExtension(mimeType) {
+        const extensions = {
+          "audio/mpeg": "mp3",
+          "audio/mp4": "m4a",
+          "audio/aac": "aac",
+          "audio/flac": "flac",
+          "audio/ogg": "ogg",
+          "audio/opus": "opus",
+          "audio/wav": "wav",
+          "image/jpeg": "jpg",
+          "image/png": "png",
+          "image/webp": "webp"
+        };
+        return extensions[mimeType] ?? "bin";
+      }
+    };
+  }
+});
+
+// src/Pages/send-page.ts
+import Gtk3 from "gi://Gtk?version=4.0";
+import Gio3 from "gi://Gio?version=2.0";
+import Gdk from "gi://Gdk";
+var SendPage;
+var init_send_page = __esm({
+  "src/Pages/send-page.ts"() {
+    "use strict";
+    init_TcpClient();
+    SendPage = class {
+      pairManager;
+      tcpClient = null;
+      selectedFiles = [];
+      progressBar = null;
+      statusLabel = null;
+      sendButton = null;
+      listBox = null;
+      dropArea = null;
+      totalSizeLabel = null;
+      fileCountLabel = null;
+      clearButton = null;
+      mainBox = null;
+      discoveryService;
+      constructor(discoveryService, pairManager, tcpClient) {
+        this.discoveryService = discoveryService;
+        this.pairManager = pairManager;
+        const device = this.pairManager.getDevice();
+        if (device) {
+          this.tcpClient = tcpClient;
+        }
+      }
+      createSendPage() {
+        this.mainBox = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 18,
+          margin_top: 24,
+          margin_bottom: 24,
+          margin_start: 24,
+          margin_end: 24
+        });
+        const headerBox = this.createHeaderSection();
+        this.mainBox.append(headerBox);
+        const deviceStatus = this.createDeviceStatus();
+        this.mainBox.append(deviceStatus);
+        this.dropArea = this.createDropArea();
+        this.mainBox.append(this.dropArea);
+        const listBox = this.createFileList();
+        this.mainBox.append(listBox);
+        const actionBox = this.createActionButtons();
+        this.mainBox.append(actionBox);
+        const statusBox = this.createStatusSection();
+        this.mainBox.append(statusBox);
+        this.setupDragAndDrop();
+        return this.mainBox;
+      }
+      createHeaderSection() {
+        const box = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk3.Align.CENTER
+        });
+        const icon = new Gtk3.Image({
+          icon_name: "document-send-symbolic",
+          pixel_size: 48
+        });
+        icon.add_css_class("accent");
+        const titleBox = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 4
+        });
+        const title = new Gtk3.Label({
+          label: "Send Files",
+          halign: Gtk3.Align.START
+        });
+        title.add_css_class("title-1");
+        const subtitle = new Gtk3.Label({
+          label: "Share files with your connected device",
+          halign: Gtk3.Align.START
+        });
+        subtitle.add_css_class("dim-label");
+        titleBox.append(title);
+        titleBox.append(subtitle);
+        box.append(icon);
+        box.append(titleBox);
+        return box;
+      }
+      createDeviceStatus() {
+        const device = this.pairManager.getDevice();
+        const box = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          spacing: 8,
+          margin_bottom: 12
+        });
+        box.add_css_class("card");
+        const statusIcon = new Gtk3.Image({
+          icon_name: device ? "network-wireless-symbolic" : "network-wireless-disabled-symbolic",
+          pixel_size: 16
+        });
+        const statusLabel = new Gtk3.Label({
+          label: device ? `Connected to ${device.ip}${device.name ? ` (${device.name})` : ""}` : "No device connected",
+          halign: Gtk3.Align.START
+        });
+        statusLabel.add_css_class("dim-label");
+        const statusBox = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          spacing: 6
+        });
+        statusBox.append(statusIcon);
+        statusBox.append(statusLabel);
+        if (device) {
+          const infoLabel = new Gtk3.Label({
+            label: "\u25CF Online",
+            halign: Gtk3.Align.END,
+            hexpand: true
+          });
+          infoLabel.add_css_class("accent");
+          box.append(statusBox);
+          box.append(infoLabel);
+        } else {
+          box.append(statusBox);
+        }
+        return box;
+      }
+      createDropArea() {
+        const dropContent = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 8,
+          valign: Gtk3.Align.CENTER,
+          halign: Gtk3.Align.CENTER,
+          margin_top: 32,
+          margin_bottom: 32
+        });
+        const icon = new Gtk3.Image({
+          icon_name: "folder-drag-accept-symbolic",
+          pixel_size: 48
+        });
+        icon.add_css_class("dim-label");
+        const label = new Gtk3.Label({
+          label: "Drop files here or click 'Choose Files'"
+        });
+        label.add_css_class("dim-label");
+        const hintLabel = new Gtk3.Label({
+          label: "Supported: any file type"
+        });
+        hintLabel.add_css_class("dim-label");
+        hintLabel.add_css_class("caption");
+        dropContent.append(icon);
+        dropContent.append(label);
+        dropContent.append(hintLabel);
+        const frame = new Gtk3.Frame({
+          child: dropContent
+        });
+        frame.add_css_class("drop-area");
+        return frame;
+      }
+      createFileList() {
+        const box = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 8,
+          margin_top: 8
+        });
+        const headerBox = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          spacing: 8
+        });
+        this.fileCountLabel = new Gtk3.Label({
+          label: "No files selected",
+          halign: Gtk3.Align.START,
+          hexpand: true
+        });
+        this.fileCountLabel.add_css_class("dim-label");
+        this.totalSizeLabel = new Gtk3.Label({
+          label: "0 bytes",
+          halign: Gtk3.Align.END
+        });
+        this.totalSizeLabel.add_css_class("dim-label");
+        headerBox.append(this.fileCountLabel);
+        headerBox.append(this.totalSizeLabel);
+        box.append(headerBox);
+        this.listBox = new Gtk3.ListBox({
+          selection_mode: Gtk3.SelectionMode.SINGLE
+        });
+        this.listBox.add_css_class("boxed-list");
+        const emptyRow = new Gtk3.ListBoxRow();
+        const emptyLabel = new Gtk3.Label({
+          label: "No files selected",
+          margin_top: 16,
+          margin_bottom: 16
+        });
+        emptyLabel.add_css_class("dim-label");
+        emptyRow.set_child(emptyLabel);
+        this.listBox.append(emptyRow);
+        this.listBox.connect("row-activated", (_listbox, row) => {
+          this.removeFile(row);
+        });
+        box.append(this.listBox);
+        const clearBox = new Gtk3.Box({
+          halign: Gtk3.Align.END,
+          margin_top: 8
+        });
+        this.clearButton = new Gtk3.Button({
+          label: "Clear All",
+          icon_name: "edit-clear-all-symbolic",
+          sensitive: false
+        });
+        this.clearButton.add_css_class("flat");
+        this.clearButton.add_css_class("pill");
+        this.clearButton.connect("clicked", () => {
+          this.clearFiles();
+        });
+        clearBox.append(this.clearButton);
+        box.append(clearBox);
+        return box;
+      }
+      createActionButtons() {
+        const box = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk3.Align.CENTER,
+          margin_top: 16
+        });
+        const chooseButton = new Gtk3.Button({
+          label: "Choose Files",
+          icon_name: "document-open-symbolic"
+        });
+        chooseButton.add_css_class("pill");
+        chooseButton.connect("clicked", () => {
+          this.chooseFiles();
+        });
+        this.sendButton = new Gtk3.Button({
+          label: "Send Files",
+          icon_name: "document-send-symbolic",
+          sensitive: false
+        });
+        this.sendButton.add_css_class("suggested-action");
+        this.sendButton.add_css_class("pill");
+        this.sendButton.connect("clicked", () => {
+          this.sendFiles();
+        });
+        box.append(chooseButton);
+        box.append(this.sendButton);
+        return box;
+      }
+      createStatusSection() {
+        const box = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 8,
+          margin_top: 12
+        });
+        this.progressBar = new Gtk3.ProgressBar({
+          fraction: 0,
+          show_text: true,
+          visible: false
+        });
+        this.statusLabel = new Gtk3.Label({
+          label: "",
+          halign: Gtk3.Align.CENTER,
+          visible: false
+        });
+        this.statusLabel.add_css_class("dim-label");
+        box.append(this.progressBar);
+        box.append(this.statusLabel);
+        return box;
+      }
+      setupDragAndDrop() {
+        if (!this.dropArea) return;
+        const dropTarget = Gtk3.DropTarget.new(Gdk.FileList.$gtype, Gdk.DragAction.COPY);
+        dropTarget.connect("drop", (_target, value, _x, _y) => {
+          if (value) {
+            const files = value.get_files();
+            this.addFiles(files);
+            return true;
+          }
+          return false;
+        });
+        this.dropArea.add_controller(dropTarget);
+      }
+      chooseFiles() {
+        const dialog = new Gtk3.FileDialog({
+          title: "Choose Files to Send",
+          modal: true,
+          accept_label: "Select"
+        });
+        dialog.open_multiple(null, null, (_dialog, result) => {
+          try {
+            const files = dialog.open_multiple_finish(result);
+            if (files && files.get_n_items() > 0) {
+              const fileArray = [];
+              for (let i = 0; i < files.get_n_items(); i++) {
+                const file = files.get_item(i);
+                if (file) {
+                  fileArray.push(file);
+                }
+              }
+              this.addFiles(fileArray);
+            }
+          } catch (error) {
+            console.error("Error selecting files:", error);
+            this.showStatus("Error selecting files", true);
+          }
+        });
+      }
+      addFiles(files) {
+        if (!this.pairManager.getDevice()) {
+          this.showStatus("No device connected. Please wait for discovery.", true);
+          return;
+        }
+        let addedCount = 0;
+        for (const file of files) {
+          const exists = this.selectedFiles.some((f) => {
+            try {
+              return f.get_path() === file.get_path();
+            } catch {
+              return false;
+            }
+          });
+          if (!exists) {
+            this.selectedFiles.push(file);
+            addedCount++;
+          }
+        }
+        if (addedCount > 0) {
+          this.updateFileList();
+          this.showStatus(`Added ${addedCount} file(s)`, false);
+        } else {
+          this.showStatus("Files already in list", false);
+        }
+      }
+      removeFile(row) {
+        const indexData = row.get_data("index");
+        if (indexData !== null && typeof indexData === "number") {
+          if (indexData < this.selectedFiles.length) {
+            this.selectedFiles.splice(indexData, 1);
+            this.updateFileList();
+            this.showStatus("File removed", false);
+          }
+        }
+      }
+      clearFiles() {
+        this.selectedFiles = [];
+        this.updateFileList();
+        this.showStatus("Cleared all files", false);
+      }
+      updateFileList() {
+        if (!this.listBox) return;
+        let child = this.listBox.get_first_child();
+        while (child) {
+          this.listBox.remove(child);
+          child = this.listBox.get_first_child();
+        }
+        if (this.selectedFiles.length === 0) {
+          const emptyRow = new Gtk3.ListBoxRow();
+          const emptyLabel = new Gtk3.Label({
+            label: "No files selected",
+            margin_top: 16,
+            margin_bottom: 16
+          });
+          emptyLabel.add_css_class("dim-label");
+          emptyRow.set_child(emptyLabel);
+          this.listBox.append(emptyRow);
+          if (this.sendButton) {
+            this.sendButton.set_sensitive(false);
+          }
+          this.updateFileInfo();
+          return;
+        }
+        if (this.sendButton) {
+          this.sendButton.set_sensitive(true);
+        }
+        this.selectedFiles.forEach((file, index) => {
+          const row = new Gtk3.ListBoxRow();
+          row.add_css_class("file-row");
+          row.set_data("index", index);
+          const box = new Gtk3.Box({
+            orientation: Gtk3.Orientation.HORIZONTAL,
+            spacing: 12,
+            margin_start: 12,
+            margin_end: 12,
+            margin_top: 8,
+            margin_bottom: 8
+          });
+          const icon = new Gtk3.Image({
+            icon_name: this.getFileIcon(file),
+            pixel_size: 24
+          });
+          const infoBox = new Gtk3.Box({
+            orientation: Gtk3.Orientation.VERTICAL,
+            spacing: 2,
+            hexpand: true
+          });
+          const nameLabel = new Gtk3.Label({
+            label: file.get_basename() || "Unknown",
+            xalign: 0
+          });
+          nameLabel.add_css_class("file-name");
+          const sizeLabel = new Gtk3.Label({
+            label: this.getFileSize(file),
+            xalign: 0
+          });
+          sizeLabel.add_css_class("dim-label");
+          sizeLabel.add_css_class("caption");
+          infoBox.append(nameLabel);
+          infoBox.append(sizeLabel);
+          const removeBtn = new Gtk3.Button({
+            icon_name: "window-close-symbolic",
+            tooltip_text: "Remove from list"
+          });
+          removeBtn.add_css_class("flat");
+          removeBtn.add_css_class("circular");
+          removeBtn.connect("clicked", () => {
+            this.removeFile(row);
+          });
+          box.append(icon);
+          box.append(infoBox);
+          box.append(removeBtn);
+          row.set_child(box);
+          this.listBox.append(row);
+        });
+        this.updateFileInfo();
+      }
+      updateFileInfo() {
+        const count = this.selectedFiles.length;
+        let totalSize = 0;
+        this.selectedFiles.forEach((file) => {
+          try {
+            const info = file.query_info("standard::size", Gio3.FileQueryInfoFlags.NONE, null);
+            if (info) {
+              totalSize += info.get_size();
+            }
+          } catch (e) {
+          }
+        });
+        if (this.fileCountLabel) {
+          this.fileCountLabel.set_label(count === 0 ? "No files selected" : `${count} file(s) selected`);
+        }
+        if (this.totalSizeLabel) {
+          this.totalSizeLabel.set_label(count === 0 ? "0 bytes" : this.formatSize(totalSize));
+        }
+        if (this.clearButton) {
+          this.clearButton.set_sensitive(count > 0);
+        }
+      }
+      async sendFiles() {
+        if (this.selectedFiles.length === 0) {
+          this.showStatus("No files selected", true);
+          return;
+        }
+        const device = this.pairManager.getDevice();
+        if (!device) {
+          this.showStatus("No device connected. Please wait for discovery.", true);
+          return;
+        }
+        if (!this.tcpClient) {
+          this.tcpClient = new TcpClient(device);
+        }
+        if (this.sendButton) {
+          this.sendButton.set_sensitive(false);
+          this.sendButton.set_label("Sending...");
+        }
+        if (this.progressBar) {
+          this.progressBar.set_visible(true);
+          this.progressBar.set_fraction(0);
+          this.progressBar.set_text("Connecting...");
+        }
+        try {
+          this.showStatus("Sending files...", false);
+          const progressInterval = setInterval(() => {
+            if (this.progressBar) {
+              const current = this.progressBar.get_fraction();
+              const increment = (0.1 + Math.random() * 0.2) / (this.selectedFiles.length + 1);
+              const newValue = Math.min(current + increment, 0.95);
+              this.progressBar.set_fraction(newValue);
+              this.progressBar.set_text(`${Math.round(newValue * 100)}%`);
+            }
+          }, 500);
+          await this.tcpClient.sendFiles(this.selectedFiles);
+          clearInterval(progressInterval);
+          if (this.progressBar) {
+            this.progressBar.set_fraction(1);
+            this.progressBar.set_text("Complete!");
+          }
+          this.showStatus("\u2705 Files sent successfully!", false);
+          setTimeout(() => {
+            this.clearFiles();
+            if (this.progressBar) {
+              this.progressBar.set_visible(false);
+              this.progressBar.set_fraction(0);
+            }
+            if (this.sendButton) {
+              this.sendButton.set_sensitive(true);
+              this.sendButton.set_label("Send Files");
+            }
+            this.showStatus("", false);
+          }, 2e3);
+        } catch (error) {
+          console.error("Error sending files:", error);
+          if (this.progressBar) {
+            this.progressBar.set_visible(false);
+            this.progressBar.set_fraction(0);
+          }
+          this.showStatus(`\u274C Error: ${error}`, true);
+          if (this.sendButton) {
+            this.sendButton.set_sensitive(true);
+            this.sendButton.set_label("Send Files");
+          }
+        }
+      }
+      getFileIcon(file) {
+        try {
+          const info = file.query_info(
+            "standard::content-type",
+            Gio3.FileQueryInfoFlags.NONE,
+            null
+          );
+          if (info) {
+            const mimeType = info.get_content_type();
+            if (mimeType) {
+              if (mimeType.startsWith("image/")) return "image-x-generic-symbolic";
+              if (mimeType.startsWith("video/")) return "video-x-generic-symbolic";
+              if (mimeType.startsWith("audio/")) return "audio-x-generic-symbolic";
+              if (mimeType.startsWith("text/")) return "text-x-generic-symbolic";
+              if (mimeType.includes("pdf")) return "application-pdf-symbolic";
+              if (mimeType.includes("zip") || mimeType.includes("compress")) return "package-x-generic-symbolic";
+              if (mimeType.includes("executable") || mimeType.includes("shellscript")) return "application-x-executable-symbolic";
+            }
+          }
+        } catch (e) {
+        }
+        return "document-symbolic";
+      }
+      getFileSize(file) {
+        try {
+          const info = file.query_info("standard::size", Gio3.FileQueryInfoFlags.NONE, null);
+          if (info) {
+            const size = info.get_size();
+            return this.formatSize(size);
+          }
+          return "Unknown size";
+        } catch (e) {
+          return "Unknown size";
+        }
+      }
+      formatSize(size) {
+        if (size === 0) return "0 bytes";
+        const units = ["bytes", "KB", "MB", "GB", "TB"];
+        const k = 1024;
+        const i = Math.floor(Math.log(size) / Math.log(k));
+        const formattedSize = (size / Math.pow(k, i)).toFixed(1);
+        return `${formattedSize} ${units[i]}`;
+      }
+      showStatus(message, isError = false) {
+        if (this.statusLabel) {
+          this.statusLabel.set_label(message);
+          this.statusLabel.set_visible(!!message);
+          this.statusLabel.remove_css_class("error");
+          if (isError) {
+            this.statusLabel.add_css_class("error");
+          }
+          this.statusLabel.add_css_class("dim-label");
+        }
+      }
+      // Cleanup method
+      cleanup() {
+        if (this.tcpClient) {
+          this.tcpClient.stopFileServer();
+          this.tcpClient = null;
+        }
+      }
+    };
+  }
+});
+
+// src/Core/PairManager.ts
+var PairManager;
+var init_PairManager = __esm({
+  "src/Core/PairManager.ts"() {
+    "use strict";
+    PairManager = class {
+      paired = null;
+      storageKey = "paired-device";
+      setDevice(device) {
+        this.paired = device;
+        print("Paired device:", JSON.stringify(device));
+      }
+      getDevice() {
+        return this.paired;
+      }
+      getIp() {
+        return this.paired?.ip ?? null;
+      }
+      clear() {
+        this.paired = null;
+      }
+      isConnected() {
+        return this.paired !== null;
+      }
+      updateLastSeen() {
+        if (this.paired) {
+          this.paired.lastSeen = Date.now();
+        }
+      }
+    };
+  }
+});
+
+// src/Pages/sms-page.ts
+import Gtk4 from "gi://Gtk";
+var SmsPage;
+var init_sms_page = __esm({
+  "src/Pages/sms-page.ts"() {
+    "use strict";
+    init_adw_12();
+    init_TcpClient();
+    init_PairManager();
+    SmsPage = class {
+      pairManager = new PairManager();
+      tcpClient = null;
+      messages = [];
+      page = null;
+      listGroup = null;
+      loadingSpinner = null;
+      refreshButton = null;
+      statusLabel = null;
+      constructor(pairmanager) {
+        try {
+          this.pairManager = pairmanager;
+          const device = this.pairManager.getDevice();
+          console.log("[SMS] pairManager.getDevice() =", device);
+          if (device) {
+            this.tcpClient = new TcpClient(device);
+          } else {
+          }
+        } catch (error) {
+        }
+      }
+      createSmsPage() {
+        this.page = new adw_1_default2.PreferencesPage();
+        this.loadSmsMessages();
+        const composeGroup = this.createComposeGroup();
+        this.listGroup = new adw_1_default2.PreferencesGroup({
+          title: "Recent SMS Conversations"
+        });
+        this.loadingSpinner = new Gtk4.Spinner({
+          halign: Gtk4.Align.CENTER,
+          valign: Gtk4.Align.CENTER,
+          margin_top: 24,
+          margin_bottom: 24
+        });
+        this.statusLabel = new Gtk4.Label({
+          label: "Loading messages...",
+          halign: Gtk4.Align.CENTER,
+          margin_top: 12,
+          margin_bottom: 12,
+          visible: false
+        });
+        const listBox = new Gtk4.Box({
+          orientation: Gtk4.Orientation.VERTICAL,
+          spacing: 8
+        });
+        const refreshBox = new Gtk4.Box({
+          halign: Gtk4.Align.END,
+          margin_top: 8,
+          margin_end: 16,
+          margin_bottom: 8
+        });
+        this.refreshButton = new Gtk4.Button({
+          label: "Refresh",
+          icon_name: "view-refresh-symbolic",
+          css_classes: ["flat", "pill"]
+        });
+        this.refreshButton.connect("clicked", () => {
+          this.loadSmsMessages();
+        });
+        refreshBox.append(this.refreshButton);
+        listBox.append(refreshBox);
+        listBox.append(this.loadingSpinner);
+        listBox.append(this.statusLabel);
+        listBox.append(this.listGroup);
+        this.page.add(composeGroup);
+        const listPage = new adw_1_default2.PreferencesGroup({
+          title: "Recent SMS Conversations"
+        });
+        listPage.add(listBox);
+        this.page.add(listPage);
+        const wrapper = new Gtk4.Box({
+          orientation: Gtk4.Orientation.VERTICAL,
+          spacing: 8,
+          margin_bottom: 16
+        });
+        wrapper.append(this.page);
+        return wrapper;
+      }
+      createComposeGroup() {
+        const composeGroup = new adw_1_default2.PreferencesGroup({
+          title: "Compose Message"
+        });
+        const recipientRow = new adw_1_default2.EntryRow({
+          title: "Recipient",
+          text: "Enter phone number"
+        });
+        const messageRow = new adw_1_default2.EntryRow({
+          title: "Message",
+          text: "Type your message here..."
+        });
+        const sendButton = new Gtk4.Button({
+          label: "Send SMS",
+          icon_name: "mail-send-symbolic",
+          css_classes: ["suggested-action", "pill"],
+          halign: Gtk4.Align.END,
+          margin_top: 8,
+          margin_bottom: 8
+        });
+        sendButton.connect("clicked", () => {
+          const recipient = recipientRow.text;
+          const message = messageRow.text;
+          if (!recipient || !message) {
+            this.showToast("Please enter both recipient and message");
+            return;
+          }
+          if (!this.tcpClient || !this.pairManager.getDevice()) {
+            this.showToast("No device connected. Please pair first.");
+            return;
+          }
+          this.sendSms(recipient, message);
+        });
+        const clearButton = new Gtk4.Button({
+          label: "Clear",
+          icon_name: "edit-clear-symbolic",
+          css_classes: ["flat", "pill"],
+          halign: Gtk4.Align.END,
+          margin_top: 8,
+          margin_bottom: 8
+        });
+        clearButton.connect("clicked", () => {
+          recipientRow.text = "";
+          messageRow.text = "";
+        });
+        const buttonBox = new Gtk4.Box({
+          halign: Gtk4.Align.END,
+          spacing: 8
+        });
+        buttonBox.append(clearButton);
+        buttonBox.append(sendButton);
+        composeGroup.add(recipientRow);
+        composeGroup.add(messageRow);
+        const row = new adw_1_default2.ActionRow();
+        row.add_suffix(buttonBox);
+        composeGroup.add(row);
+        return composeGroup;
+      }
+      async loadSmsMessages() {
+        if (!this.tcpClient) {
+          console.error("[SMS] STOP: tcpClient is null");
+          this.showStatus("No TCP client initialized", true);
+          return;
+        }
+        this.showLoading(true);
+        this.clearMessageList();
+        try {
+          this.messages = await this.tcpClient.getSmsList();
+          this.populateMessageList(this.messages);
+          this.showStatus(
+            `Loaded ${this.messages.length} messages`,
+            false
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          this.showStatus(`Error: ${message}`, true);
+          if (this.listGroup) {
+            this.listGroup.add(
+              new adw_1_default2.ActionRow({
+                title: "\u26A0\uFE0F Failed to load messages",
+                subtitle: message
+              })
+            );
+          }
+        } finally {
+          this.showLoading(false);
+        }
+      }
+      populateMessageList(messages) {
+        if (!this.listGroup) return;
+        this.clearMessageList();
+        if (messages.length === 0) {
+          const emptyRow = new adw_1_default2.ActionRow({
+            title: "No SMS messages found",
+            subtitle: "Try refreshing or check your connection"
+          });
+          this.listGroup.add(emptyRow);
+          return;
+        }
+        const sortedMessages = [...messages].sort((a, b) => b.date - a.date);
+        sortedMessages.forEach((sms) => {
+          const row = this.createSmsRow(sms);
+          this.listGroup.add(row);
+        });
+      }
+      createSmsRow(sms) {
+        const row = new adw_1_default2.ActionRow({
+          title: sms.address,
+          subtitle: sms.body,
+          css_classes: ["card"]
+        });
+        const isIncoming = sms.type === 1;
+        const iconName = isIncoming ? "avatar-default-symbolic" : "mail-send-symbolic";
+        row.add_prefix(
+          new Gtk4.Image({
+            icon_name: iconName,
+            pixel_size: 32
+          })
+        );
+        const date = new Date(sms.date);
+        const timeStr = date.toLocaleString();
+        const timeLabel = new Gtk4.Label({
+          label: timeStr,
+          css_classes: ["dim-label"],
+          halign: Gtk4.Align.END
+        });
+        row.add_suffix(timeLabel);
+        if (!sms.read) {
+          const dot = new Gtk4.Label({
+            label: "\u25CF",
+            css_classes: ["accent"],
+            halign: Gtk4.Align.END
+          });
+          row.add_suffix(dot);
+        }
+        row.connect("activated", () => {
+          this.showMessageDetails(sms);
+        });
+        return row;
+      }
+      async sendSms(recipient, message) {
+        if (!this.tcpClient) {
+          this.showToast("No TCP client available");
+          return;
+        }
+        const cleanRecipient = recipient.trim();
+        const cleanMessage = message.trim();
+        if (!cleanRecipient) {
+          this.showToast("Recipient cannot be empty");
+          return;
+        }
+        if (!cleanMessage) {
+          this.showToast("Message cannot be empty");
+          return;
+        }
+        try {
+          this.showToast("Sending message...");
+          const command = `SEND_SMS ${cleanRecipient} ${cleanMessage}`;
+          console.log("Sending SMS command:", command);
+          const response = await this.tcpClient.sendCommand(command);
+          console.log("SMS response:", response);
+          const result = JSON.parse(response);
+          if (!result.ok) {
+            throw new Error(result.error || "Failed to send SMS");
+          }
+          this.showToast("Message sent successfully!");
+          setTimeout(() => {
+            this.loadSmsMessages();
+          }, 1500);
+        } catch (error) {
+          console.error("Failed to send SMS:", error);
+          const message2 = error instanceof Error ? error.message : String(error);
+          this.showToast(`Failed to send: ${message2}`);
+        }
+      }
+      showMessageDetails(sms) {
+        const dialog = new Gtk4.Dialog({
+          title: "Message Details",
+          modal: true,
+          resizable: false,
+          default_width: 400
+        });
+        const content = new Gtk4.Box({
+          orientation: Gtk4.Orientation.VERTICAL,
+          spacing: 12,
+          margin_top: 16,
+          margin_bottom: 16,
+          margin_start: 16,
+          margin_end: 16
+        });
+        const fromBox = new Gtk4.Box({
+          spacing: 8
+        });
+        fromBox.append(
+          new Gtk4.Label({
+            label: sms.type === 1 ? "From:" : "To:",
+            css_classes: ["dim-label"]
+          })
+        );
+        fromBox.append(
+          new Gtk4.Label({
+            label: sms.address,
+            css_classes: ["accent"]
+          })
+        );
+        content.append(fromBox);
+        const dateBox = new Gtk4.Box({
+          spacing: 8
+        });
+        dateBox.append(
+          new Gtk4.Label({
+            label: "Date:",
+            css_classes: ["dim-label"]
+          })
+        );
+        dateBox.append(
+          new Gtk4.Label({
+            label: new Date(sms.date).toLocaleString()
+          })
+        );
+        content.append(dateBox);
+        const statusBox = new Gtk4.Box({
+          spacing: 8
+        });
+        statusBox.append(
+          new Gtk4.Label({
+            label: "Status:",
+            css_classes: ["dim-label"]
+          })
+        );
+        statusBox.append(
+          new Gtk4.Label({
+            label: sms.read ? "\u2705 Read" : "\u{1F4E9} Unread"
+          })
+        );
+        content.append(statusBox);
+        content.append(
+          new Gtk4.Separator({
+            margin_top: 8,
+            margin_bottom: 8
+          })
+        );
+        const messageLabel = new Gtk4.Label({
+          label: sms.body,
+          wrap: true,
+          wrap_mode: Gtk4.WrapMode.WORD,
+          max_width_chars: 40,
+          halign: Gtk4.Align.START
+        });
+        content.append(messageLabel);
+        dialog.get_content_area().append(content);
+        const closeButton = new Gtk4.Button({
+          label: "Close",
+          css_classes: ["pill"]
+        });
+        closeButton.connect("clicked", () => dialog.close());
+        const buttonBox = new Gtk4.Box({
+          halign: Gtk4.Align.END,
+          spacing: 8
+        });
+        buttonBox.append(closeButton);
+        content.append(buttonBox);
+        dialog.show();
+      }
+      clearMessageList() {
+        if (!this.listGroup) return;
+        let child = this.listGroup.get_first_child();
+        while (child) {
+          const next = child.get_next_sibling();
+          this.listGroup.remove(child);
+          child = next;
+        }
+      }
+      showLoading(loading) {
+        if (this.loadingSpinner) {
+          if (loading) {
+            this.loadingSpinner.start();
+            this.loadingSpinner.show();
+          } else {
+            this.loadingSpinner.stop();
+            this.loadingSpinner.hide();
+          }
+        }
+        if (this.refreshButton) {
+          this.refreshButton.sensitive = !loading;
+        }
+      }
+      showStatus(message, isError = false) {
+        if (this.statusLabel) {
+          this.statusLabel.label = message;
+          this.statusLabel.visible = true;
+          if (isError) {
+            this.statusLabel.css_classes = ["error", "dim-label"];
+          } else {
+            this.statusLabel.css_classes = ["dim-label"];
+          }
+          if (!isError) {
+            setTimeout(() => {
+              if (this.statusLabel) {
+                this.statusLabel.visible = false;
+              }
+            }, 5e3);
+          }
+        }
+      }
+      showToast(message) {
+        try {
+          const window = this.page?.get_root();
+          if (window) {
+            const children = window.get_children();
+            for (const child of children) {
+              if (child instanceof adw_1_default2.ToastOverlay) {
+                const toast = new adw_1_default2.Toast({
+                  title: message,
+                  timeout: 3
+                });
+                child.add_toast(toast);
+                return;
+              }
+            }
+          }
+        } catch (e) {
+          this.showStatus(message, false);
+        }
+      }
+      // Cleanup method for when page is destroyed
+      cleanup() {
+        if (this.tcpClient) {
+          this.tcpClient.stopFileServer();
+          this.tcpClient = null;
+        }
+      }
+    };
+  }
+});
+
+// src/Pages/receive-page.ts
+import Gtk5 from "gi://Gtk?version=4.0";
+import GLib4 from "gi://GLib";
+import Gio4 from "gi://Gio?version=2.0";
+var ReceivePage;
+var init_receive_page = __esm({
+  "src/Pages/receive-page.ts"() {
+    "use strict";
+    ReceivePage = class {
+      tcpClient;
+      mainBox = null;
+      listBox = null;
+      statusLabel = null;
+      receivedFiles = [];
+      unsubscribeReceived = null;
+      unsubscribeError = null;
+      constructor(tcpClient) {
+        this.tcpClient = tcpClient;
+        this.unsubscribeReceived = this.tcpClient.onFileReceived(
+          (file) => {
+            this.addReceivedFile(file);
+          }
+        );
+        this.unsubscribeError = this.tcpClient.onTransferError(
+          (error) => {
+            this.showStatus(
+              `Receive error: ${error.message}`,
+              true
+            );
+          }
+        );
+      }
+      createReceivePage() {
+        this.mainBox = new Gtk5.Box({
+          orientation: Gtk5.Orientation.VERTICAL,
+          spacing: 16,
+          margin_top: 24,
+          margin_bottom: 24,
+          margin_start: 24,
+          margin_end: 24
+        });
+        this.mainBox.append(
+          this.createHeader()
+        );
+        this.mainBox.append(
+          this.createStatus()
+        );
+        this.mainBox.append(
+          this.createFileList()
+        );
+        return this.mainBox;
+      }
+      createHeader() {
+        const box = new Gtk5.Box({
+          orientation: Gtk5.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk5.Align.CENTER
+        });
+        const icon = new Gtk5.Image({
+          icon_name: "folder-download-symbolic",
+          pixel_size: 48
+        });
+        const titleBox = new Gtk5.Box({
+          orientation: Gtk5.Orientation.VERTICAL,
+          spacing: 4
+        });
+        const title = new Gtk5.Label({
+          label: "Received Files",
+          halign: Gtk5.Align.START
+        });
+        title.add_css_class("title-1");
+        const subtitle = new Gtk5.Label({
+          label: "Files received from connected devices",
+          halign: Gtk5.Align.START
+        });
+        subtitle.add_css_class("dim-label");
+        titleBox.append(title);
+        titleBox.append(subtitle);
+        box.append(icon);
+        box.append(titleBox);
+        return box;
+      }
+      createStatus() {
+        this.statusLabel = new Gtk5.Label({
+          label: "",
+          halign: Gtk5.Align.CENTER,
+          visible: false
+        });
+        this.statusLabel.add_css_class(
+          "dim-label"
+        );
+        return this.statusLabel;
+      }
+      createFileList() {
+        this.listBox = new Gtk5.ListBox({
+          selection_mode: Gtk5.SelectionMode.NONE
+        });
+        this.listBox.add_css_class(
+          "boxed-list"
+        );
+        this.showEmptyState();
+        return this.listBox;
+      }
+      // ============================================================
+      // FILE RECEIVED EVENT
+      // ============================================================
+      addReceivedFile(file) {
+        this.receivedFiles.unshift(file);
+        this.updateFileList();
+        this.showStatus(
+          `Received ${file.name}`,
+          false
+        );
+      }
+      updateFileList() {
+        if (!this.listBox) {
+          return;
+        }
+        let child = this.listBox.get_first_child();
+        while (child) {
+          this.listBox.remove(child);
+          child = this.listBox.get_first_child();
+        }
+        if (this.receivedFiles.length === 0) {
+          this.showEmptyState();
+          return;
+        }
+        for (const file of this.receivedFiles) {
+          this.listBox.append(
+            this.createFileRow(file)
+          );
+        }
+      }
+      showEmptyState() {
+        if (!this.listBox) {
+          return;
+        }
+        const row = new Gtk5.ListBoxRow();
+        const label = new Gtk5.Label({
+          label: "No files received yet",
+          margin_top: 24,
+          margin_bottom: 24
+        });
+        label.add_css_class(
+          "dim-label"
+        );
+        row.set_child(label);
+        this.listBox.append(row);
+      }
+      createFileRow(file) {
+        const row = new Gtk5.ListBoxRow();
+        const box = new Gtk5.Box({
+          orientation: Gtk5.Orientation.HORIZONTAL,
+          spacing: 12,
+          margin_top: 10,
+          margin_bottom: 10,
+          margin_start: 12,
+          margin_end: 12
+        });
+        const icon = new Gtk5.Image({
+          icon_name: this.getFileIcon(file.mime),
+          pixel_size: 28
+        });
+        const info = new Gtk5.Box({
+          orientation: Gtk5.Orientation.VERTICAL,
+          spacing: 3,
+          hexpand: true
+        });
+        const name = new Gtk5.Label({
+          label: file.name,
+          xalign: 0
+        });
+        name.add_css_class(
+          "file-name"
+        );
+        const details = new Gtk5.Label({
+          label: `${GLib4.format_size(file.size)} \u2022 ${file.mime}`,
+          xalign: 0
+        });
+        details.add_css_class(
+          "dim-label"
+        );
+        details.add_css_class(
+          "caption"
+        );
+        info.append(name);
+        info.append(details);
+        const openButton = new Gtk5.Button({
+          label: "Open",
+          icon_name: "document-open-symbolic"
+        });
+        openButton.add_css_class(
+          "flat"
+        );
+        openButton.connect(
+          "clicked",
+          () => {
+            this.openFile(file.path);
+          }
+        );
+        box.append(icon);
+        box.append(info);
+        box.append(openButton);
+        row.set_child(box);
+        return row;
+      }
+      openFile(path) {
+        try {
+          const file = Gio4.File.new_for_path(path);
+          const uri = file.get_uri();
+          Gio4.AppInfo.launch_default_for_uri(
+            uri,
+            null
+          );
+        } catch (error) {
+          console.error(
+            "Failed to open file:",
+            error
+          );
+          this.showStatus(
+            "Could not open file",
+            true
+          );
+        }
+      }
+      getFileIcon(mime) {
+        if (mime.startsWith("image/")) {
+          return "image-x-generic-symbolic";
+        }
+        if (mime.startsWith("video/")) {
+          return "video-x-generic-symbolic";
+        }
+        if (mime.startsWith("audio/")) {
+          return "audio-x-generic-symbolic";
+        }
+        if (mime.startsWith("text/")) {
+          return "text-x-generic-symbolic";
+        }
+        if (mime.includes("pdf")) {
+          return "application-pdf-symbolic";
+        }
+        if (mime.includes("zip") || mime.includes("compress")) {
+          return "package-x-generic-symbolic";
+        }
+        return "document-symbolic";
+      }
+      showStatus(message, error) {
+        if (!this.statusLabel) {
+          return;
+        }
+        this.statusLabel.set_label(
+          message
+        );
+        this.statusLabel.set_visible(
+          message.length > 0
+        );
+        this.statusLabel.remove_css_class(
+          "error"
+        );
+        if (error) {
+          this.statusLabel.add_css_class(
+            "error"
+          );
+        }
+      }
+      // ============================================================
+      // CLEANUP
+      // ============================================================
+      cleanup() {
+        if (this.unsubscribeReceived) {
+          this.unsubscribeReceived();
+          this.unsubscribeReceived = null;
+        }
+        if (this.unsubscribeError) {
+          this.unsubscribeError();
+          this.unsubscribeError = null;
+        }
+      }
+    };
+  }
+});
+
+// src/Pages/music-page.ts
+import Gtk6 from "gi://Gtk";
+import Gio5 from "gi://Gio";
+import Gst from "gi://Gst?version=1.0";
+var MusicPage;
+var init_music_page = __esm({
+  "src/Pages/music-page.ts"() {
+    "use strict";
+    init_adw_12();
+    init_glib_2();
+    MusicPage = class {
+      tcpClient;
+      page;
+      musicGroup;
+      songs = [];
+      songRows = [];
+      currentIndex = -1;
+      player = null;
+      timerId = 0;
+      titleLabel;
+      statusLabel;
+      progressLabel;
+      progressScale;
+      volumeScale;
+      coverPicture;
+      songListGroup;
+      playButton;
+      stopButton;
+      loadbutton;
+      searchEntry;
+      loadingSpinner;
+      loaded = false;
+      loading = false;
+      updatingProgress = false;
+      playing = false;
+      constructor(tcpClient) {
+        this.tcpClient = tcpClient;
+        try {
+          Gst.init(null);
+          this.player = Gst.ElementFactory.make(
+            "playbin",
+            "sendme-music-player"
+          );
+          if (!this.player) {
+            throw new Error("Could not create GStreamer playbin");
+          }
+          this.player.set_property("volume", 0.8);
+        } catch (error) {
+          console.error("GStreamer initialization failed:", error);
+        }
+      }
+      // ---------------- PAGE ----------------
+      createMusicPage() {
+        this.page = new adw_1_default2.PreferencesPage({
+          title: "Music"
+        });
+        this.musicGroup = new adw_1_default2.PreferencesGroup({
+          title: "Music Player",
+          description: "Control music playback from your Android device"
+        });
+        this.songListGroup = new adw_1_default2.PreferencesGroup({
+          title: "Music Library",
+          description: "Search and play music from your phone"
+        });
+        this.page.add(this.musicGroup);
+        this.page.add(this.songListGroup);
+        this.createPlayerControls();
+        this.statusLabel.set_text("Open Music to load songs");
+        return this.page;
+      }
+      // ---------------- PLAYER UI ----------------
+      createPlayerControls() {
+        const playerBox = new Gtk6.Box({
+          orientation: Gtk6.Orientation.VERTICAL,
+          spacing: 12,
+          margin_top: 12,
+          margin_bottom: 18,
+          margin_start: 12,
+          margin_end: 12
+        });
+        this.searchEntry = new Gtk6.SearchEntry({
+          placeholder_text: "Search songs, artists or albums...",
+          hexpand: true,
+          margin_start: 12,
+          margin_end: 12,
+          margin_top: 8,
+          margin_bottom: 8
+        });
+        this.songListGroup.add(this.searchEntry);
+        this.searchEntry.connect("search-changed", () => {
+          if (this.loaded) {
+            this.renderSongs();
+          }
+        });
+        const header = new Gtk6.Box({
+          orientation: Gtk6.Orientation.HORIZONTAL,
+          spacing: 12
+        });
+        this.coverPicture = new Gtk6.Picture({
+          width_request: 72,
+          height_request: 72,
+          can_shrink: true
+        });
+        this.titleLabel = new Gtk6.Label({
+          label: "Nothing playing",
+          xalign: 0,
+          hexpand: true,
+          wrap: true
+        });
+        header.append(this.coverPicture);
+        header.append(this.titleLabel);
+        this.progressScale = Gtk6.Scale.new_with_range(
+          Gtk6.Orientation.HORIZONTAL,
+          0,
+          100,
+          1
+        );
+        this.progressScale.set_draw_value(false);
+        this.progressScale.set_hexpand(true);
+        this.progressScale.connect("value-changed", () => {
+          if (this.updatingProgress || !this.player) {
+            return;
+          }
+          if (this.currentIndex < 0) {
+            return;
+          }
+          const seconds = this.progressScale.get_value();
+          this.player.seek_simple(
+            Gst.Format.TIME,
+            Gst.SeekFlags.FLUSH | Gst.SeekFlags.KEY_UNIT,
+            seconds * Gst.SECOND
+          );
+        });
+        this.progressLabel = new Gtk6.Label({
+          label: "00:00 / 00:00",
+          xalign: 0
+        });
+        const progressBox = new Gtk6.Box({
+          orientation: Gtk6.Orientation.VERTICAL,
+          spacing: 4
+        });
+        progressBox.append(this.progressScale);
+        progressBox.append(this.progressLabel);
+        const controls = new Gtk6.Box({
+          orientation: Gtk6.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk6.Align.CENTER
+        });
+        const previousButton = new Gtk6.Button({
+          icon_name: "media-skip-backward-symbolic",
+          tooltip_text: "Previous"
+        });
+        this.playButton = new Gtk6.Button({
+          icon_name: "media-playback-start-symbolic",
+          tooltip_text: "Play",
+          css_classes: ["suggested-action"]
+        });
+        this.loadbutton = new Gtk6.Button({
+          icon_name: "revert-symbolic",
+          tooltip_text: "Load"
+        });
+        this.stopButton = new Gtk6.Button({
+          icon_name: "media-playback-stop-symbolic",
+          tooltip_text: "Stop"
+        });
+        const nextButton = new Gtk6.Button({
+          icon_name: "media-skip-forward-symbolic",
+          tooltip_text: "Next"
+        });
+        previousButton.connect("clicked", () => {
+          if (this.currentIndex > 0) {
+            void this.playSong(this.currentIndex - 1);
+          }
+        });
+        this.playButton.connect("clicked", () => {
+          this.togglePlayback();
+        });
+        this.loadbutton.connect("clicked", () => {
+          this.loadIfNeeded();
+        });
+        this.stopButton.connect("clicked", () => {
+          this.stopPlayback();
+        });
+        nextButton.connect("clicked", () => {
+          if (this.currentIndex + 1 < this.songs.length) {
+            void this.playSong(this.currentIndex + 1);
+          }
+        });
+        controls.append(previousButton);
+        controls.append(this.playButton);
+        controls.append(this.stopButton);
+        controls.append(this.loadbutton);
+        controls.append(nextButton);
+        this.volumeScale = Gtk6.Scale.new_with_range(
+          Gtk6.Orientation.HORIZONTAL,
+          0,
+          1,
+          0.05
+        );
+        this.volumeScale.set_value(0.8);
+        this.volumeScale.set_draw_value(false);
+        this.volumeScale.set_hexpand(true);
+        this.volumeScale.connect("value-changed", () => {
+          this.player?.set_property(
+            "volume",
+            this.volumeScale.get_value()
+          );
+        });
+        const volumeBox = new Gtk6.Box({
+          orientation: Gtk6.Orientation.HORIZONTAL,
+          spacing: 8
+        });
+        volumeBox.append(
+          new Gtk6.Image({
+            icon_name: "audio-volume-high-symbolic"
+          })
+        );
+        volumeBox.append(this.volumeScale);
+        this.statusLabel = new Gtk6.Label({
+          label: "Loading music...",
+          xalign: 0,
+          hexpand: true,
+          wrap: true
+        });
+        this.loadingSpinner = new Gtk6.Spinner({
+          width_request: 20,
+          height_request: 20
+        });
+        const statusBox = new Gtk6.Box({
+          orientation: Gtk6.Orientation.HORIZONTAL,
+          spacing: 8
+        });
+        statusBox.append(this.loadingSpinner);
+        statusBox.append(this.statusLabel);
+        playerBox.append(header);
+        playerBox.append(progressBox);
+        playerBox.append(controls);
+        playerBox.append(volumeBox);
+        playerBox.append(statusBox);
+        this.musicGroup.add(playerBox);
+        this.startPlayerTimer();
+      }
+      // ---------------- LAZY LOADING ----------------
+      async loadIfNeeded(force = false) {
+        print("[Music] loadIfNeeded() called");
+        if (this.loading) {
+          print("[Music] Already loading");
+          return;
+        }
+        if (this.loaded && !force) {
+          print("[Music] Already loaded");
+          return;
+        }
+        this.loading = true;
+        this.loadingSpinner.start();
+        this.statusLabel.set_text("Loading music library...");
+        try {
+          print("[Music] Requesting GET_MUSIC...");
+          const songs = await this.tcpClient.getMusicList();
+          print(`[Music] Received ${songs.length} songs`);
+          this.songs = songs;
+          this.loaded = true;
+          this.renderSongs();
+          this.statusLabel.set_text(`${songs.length} songs available`);
+        } catch (error) {
+          console.error("[Music] Loading failed:", error);
+          this.statusLabel.set_text(`Could not load music: ${String(error)}`);
+        } finally {
+          this.loading = false;
+          this.loadingSpinner.stop();
+          print("[Music] Loading finished");
+        }
+        if (this.loading) {
+          return;
+        }
+        if (this.loaded && !force) {
+          return;
+        }
+        this.loading = true;
+        this.loadingSpinner.start();
+        this.statusLabel.set_text("Loading music library...");
+        try {
+          this.songs = await this.tcpClient.getMusicList();
+          this.loaded = true;
+          this.renderSongs();
+          this.statusLabel.set_text(
+            `${this.songs.length} songs available`
+          );
+        } catch (error) {
+          console.error("Music loading failed:", error);
+          this.statusLabel.set_text(
+            `Could not load music: ${String(error)}`
+          );
+        } finally {
+          this.loading = false;
+          this.loadingSpinner.stop();
+        }
+      }
+      // ---------------- MUSIC LIST ----------------
+      renderSongs() {
+        for (const row of this.songRows) {
+          this.songListGroup.remove(row);
+        }
+        this.songRows = [];
+        const query = this.searchEntry.get_text().trim().toLowerCase();
+        const filteredSongs = this.songs.map((song, index) => ({ song, index })).filter(({ song }) => {
+          const searchableText = [
+            song.title,
+            song.artist,
+            song.album
+          ].join(" ").toLowerCase();
+          return searchableText.includes(query);
+        });
+        if (filteredSongs.length === 0) {
+          const row = new adw_1_default2.ActionRow({
+            title: query ? "No matching songs" : "No music found",
+            subtitle: query ? "Try another search" : "Check the music library on your Android device"
+          });
+          this.songListGroup.add(row);
+          this.songRows.push(row);
+          return;
+        }
+        for (const item of filteredSongs) {
+          const song = item.song;
+          const index = item.index;
+          const row = new adw_1_default2.ActionRow({
+            title: song.title || "Unknown title",
+            subtitle: `${song.artist || "Unknown artist"} \u2022 ${this.formatDuration(song.duration)} \u2022 ${this.formatSize(song.size)}`
+          });
+          const phoneButton = new Gtk6.Button({
+            icon_name: "phone-symbolic",
+            tooltip_text: "Play on phone",
+            valign: Gtk6.Align.CENTER,
+            css_classes: ["flat"]
+          });
+          phoneButton.connect("clicked", () => {
+            void this.playOnPhone(song);
+          });
+          const linuxButton = new Gtk6.Button({
+            icon_name: "media-playback-start-symbolic",
+            tooltip_text: "Play on Linux",
+            valign: Gtk6.Align.CENTER,
+            css_classes: ["flat"]
+          });
+          linuxButton.connect("clicked", () => {
+            void this.playSong(index);
+          });
+          row.add_suffix(phoneButton);
+          row.add_suffix(linuxButton);
+          this.songListGroup.add(row);
+          this.songRows.push(row);
+        }
+      }
+      // ---------------- PHONE PLAYBACK ----------------
+      async playOnPhone(song) {
+        try {
+          await this.tcpClient.playMusicOnPhone(song.id);
+          this.statusLabel.set_text(
+            `Playback requested on phone: ${song.title}`
+          );
+        } catch (error) {
+          console.error("Phone playback failed:", error);
+          this.statusLabel.set_text(
+            `Phone playback failed: ${String(error)}`
+          );
+        }
+      }
+      // ---------------- LINUX PLAYBACK ----------------
+      async playSong(index) {
+        if (!this.player) {
+          this.statusLabel.set_text("GStreamer is unavailable");
+          return;
+        }
+        if (index < 0 || index >= this.songs.length) {
+          return;
+        }
+        const song = this.songs[index];
+        this.statusLabel.set_text(
+          `Downloading ${song.title}...`
+        );
+        try {
+          const file = await this.tcpClient.downloadMusic(song.id);
+          const uri = Gio5.File.new_for_path(file.path).get_uri();
+          this.player.set_state(Gst.State.NULL);
+          this.player.set_property("uri", uri);
+          const result = this.player.set_state(Gst.State.PLAYING);
+          if (result === Gst.StateChangeReturn.FAILURE) {
+            throw new Error("GStreamer could not start playback");
+          }
+          this.currentIndex = index;
+          this.playing = true;
+          this.playButton.set_icon_name(
+            "media-playback-pause-symbolic"
+          );
+          this.titleLabel.set_text(
+            `${song.title}
+${song.artist || "Unknown artist"}`
+          );
+          this.statusLabel.set_text("Playing on Linux");
+          this.progressScale.set_value(0);
+          this.progressLabel.set_text("00:00 / 00:00");
+          if (song.albumId > 0) {
+            void this.loadCover(song.albumId);
+          }
+        } catch (error) {
+          console.error("Playback error:", error);
+          this.statusLabel.set_text(
+            `Playback failed: ${String(error)}`
+          );
+        }
+      }
+      async loadCover(albumId) {
+        try {
+          const cover = await this.tcpClient.downloadMusicCover(albumId);
+          this.coverPicture.set_filename(cover.path);
+        } catch (error) {
+          console.warn("Album artwork unavailable:", error);
+        }
+      }
+      togglePlayback() {
+        if (!this.player || this.currentIndex < 0) {
+          return;
+        }
+        if (this.playing) {
+          this.player.set_state(Gst.State.PAUSED);
+          this.playing = false;
+          this.playButton.set_icon_name(
+            "media-playback-start-symbolic"
+          );
+        } else {
+          this.player.set_state(Gst.State.PLAYING);
+          this.playing = true;
+          this.playButton.set_icon_name(
+            "media-playback-pause-symbolic"
+          );
+        }
+      }
+      stopPlayback() {
+        if (!this.player) {
+          return;
+        }
+        this.player.set_state(Gst.State.NULL);
+        this.playing = false;
+        this.currentIndex = -1;
+        this.playButton.set_icon_name(
+          "media-playback-start-symbolic"
+        );
+        this.titleLabel.set_text("Nothing playing");
+        this.progressScale.set_value(0);
+        this.progressLabel.set_text("00:00 / 00:00");
+        this.statusLabel.set_text("Playback stopped");
+      }
+      // ---------------- GSTREAMER TIMER ----------------
+      startPlayerTimer() {
+        this.timerId = glib_2_default.timeout_add(
+          glib_2_default.PRIORITY_DEFAULT,
+          500,
+          () => {
+            this.updateProgress();
+            this.checkPlayerMessages();
+            return glib_2_default.SOURCE_CONTINUE;
+          }
+        );
+      }
+      updateProgress() {
+        if (!this.player || this.currentIndex < 0) {
+          return;
+        }
+        const [positionOk, position] = this.player.query_position(Gst.Format.TIME);
+        const [durationOk, duration] = this.player.query_duration(Gst.Format.TIME);
+        if (!positionOk || !durationOk) {
+          return;
+        }
+        const positionSeconds = position / Gst.SECOND;
+        const durationSeconds = duration / Gst.SECOND;
+        this.updatingProgress = true;
+        this.progressScale.set_range(
+          0,
+          Math.max(durationSeconds, 1)
+        );
+        this.progressScale.set_value(positionSeconds);
+        this.progressLabel.set_text(
+          `${this.formatDuration(positionSeconds * 1e3)} / ${this.formatDuration(durationSeconds * 1e3)}`
+        );
+        this.updatingProgress = false;
+      }
+      checkPlayerMessages() {
+        if (!this.player) {
+          return;
+        }
+        const bus = this.player.get_bus();
+        if (!bus) {
+          return;
+        }
+        const message = bus.pop_filtered(
+          Gst.MessageType.ERROR | Gst.MessageType.EOS
+        );
+        if (!message) {
+          return;
+        }
+        if (message.type === Gst.MessageType.EOS) {
+          this.playing = false;
+          this.playButton.set_icon_name(
+            "media-playback-start-symbolic"
+          );
+          if (this.currentIndex + 1 < this.songs.length) {
+            void this.playSong(this.currentIndex + 1);
+          } else {
+            this.statusLabel.set_text("Playlist finished");
+          }
+        } else if (message.type === Gst.MessageType.ERROR) {
+          const [error] = message.parse_error();
+          console.error("GStreamer error:", error);
+          this.statusLabel.set_text(
+            `Playback error: ${error.message}`
+          );
+          this.playing = false;
+          this.playButton.set_icon_name(
+            "media-playback-start-symbolic"
+          );
+        }
+      }
+      // ---------------- HELPERS ----------------
+      formatDuration(milliseconds) {
+        const totalSeconds = Math.floor(milliseconds / 1e3);
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+      }
+      formatSize(bytes) {
+        if (bytes < 1024 * 1024) {
+          return `${(bytes / 1024).toFixed(1)} KB`;
+        }
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      }
+      // ---------------- CLEANUP ----------------
+      cleanup() {
+        if (this.timerId !== 0) {
+          glib_2_default.source_remove(this.timerId);
+          this.timerId = 0;
+        }
+        this.player?.set_state(Gst.State.NULL);
+        this.player = null;
+      }
+    };
+  }
+});
+
+// src/Pages/settings-page.ts
+import Gtk7 from "gi://Gtk?version=4.0";
+import GObject2 from "gi://GObject";
+var SettingsPage;
+var init_settings_page = __esm({
+  "src/Pages/settings-page.ts"() {
+    "use strict";
+    init_adw_12();
+    SettingsPage = class {
+      createSettingsPage(parentWindow) {
+        const page = new adw_1_default2.PreferencesPage();
+        const generalGroup = new adw_1_default2.PreferencesGroup({
+          title: "General Settings"
+        });
+        const deviceName = new adw_1_default2.EntryRow({
+          title: "Device name",
+          text: "Ubuntu Desktop"
+        });
+        const autoAccept = new adw_1_default2.SwitchRow({
+          title: "Auto accept",
+          subtitle: "Save incoming files without confirmation"
+        });
+        const receiveFromOptions = Gtk7.StringList.new([
+          "Everyone",
+          "Contacts Only",
+          "Nobody"
+        ]);
+        const receiveFrom = new adw_1_default2.ComboRow({
+          title: "Receive From",
+          subtitle: "Who can discover and send files to this device",
+          model: receiveFromOptions,
+          selected: 0
+        });
+        const pairDevices = new adw_1_default2.ActionRow({
+          title: "Pair Device",
+          subtitle: "Show and manage paired devices list",
+          activatable: true
+        });
+        const arrow = new Gtk7.Image({
+          icon_name: "go-next-symbolic",
+          valign: Gtk7.Align.CENTER
+        });
+        pairDevices.add_suffix(arrow);
+        pairDevices.connect("activated", () => {
+          this.showPairDevicesDialog(parentWindow);
+        });
+        generalGroup.add(deviceName);
+        generalGroup.add(receiveFrom);
+        generalGroup.add(autoAccept);
+        generalGroup.add(pairDevices);
+        const fileGroup = new adw_1_default2.PreferencesGroup({
+          title: "Files & Storage"
+        });
+        const saveLocation = new adw_1_default2.EntryRow({
+          title: "Save Location",
+          text: "~/Downloads/SendMe"
+        });
+        const maxFileSize = new adw_1_default2.EntryRow({
+          title: "Max File Size Accept(MB)",
+          text: "500"
+        });
+        fileGroup.add(saveLocation);
+        fileGroup.add(maxFileSize);
+        const notificationGroup = new adw_1_default2.PreferencesGroup({
+          title: "Notifications & Sounds"
+        });
+        const enableNotifications = new adw_1_default2.SwitchRow({
+          title: "Enable Notifications",
+          active: true
+        });
+        const soundOnReceive = new adw_1_default2.SwitchRow({
+          title: "Play sound on receiving file",
+          active: true
+        });
+        const soundOnComplete = new adw_1_default2.SwitchRow({
+          title: "Play sound on transfer complete",
+          active: true
+        });
+        enableNotifications.bind_property(
+          "active",
+          soundOnReceive,
+          "sensitive",
+          GObject2.BindingFlags.DEFAULT
+        );
+        enableNotifications.bind_property(
+          "active",
+          soundOnComplete,
+          "sensitive",
+          GObject2.BindingFlags.DEFAULT
+        );
+        notificationGroup.add(enableNotifications);
+        notificationGroup.add(soundOnReceive);
+        notificationGroup.add(soundOnComplete);
+        page.add(generalGroup);
+        page.add(fileGroup);
+        page.add(notificationGroup);
+        return page;
+      }
+      showPairDevicesDialog(parentWindow) {
+        const dialog = new Gtk7.Dialog({
+          title: "Paired Devices",
+          transient_for: parentWindow,
+          modal: true,
+          default_width: 400,
+          default_height: 350,
+          use_header_bar: 1
+          // استفاده از HeaderBar استاندارد GNOME
+        });
+        const contentArea = dialog.get_content_area();
+        contentArea.margin_top = 12;
+        contentArea.margin_bottom = 12;
+        contentArea.margin_start = 12;
+        contentArea.margin_end = 12;
+        contentArea.spacing = 10;
+        const label = new Gtk7.Label({
+          label: "Manage your paired devices below:",
+          halign: Gtk7.Align.START,
+          css_classes: ["dim-label"]
+        });
+        contentArea.append(label);
+        const scrolledWindow = new Gtk7.ScrolledWindow({
+          hscrollbar_policy: Gtk7.PolicyType.NEVER,
+          vscrollbar_policy: Gtk7.PolicyType.AUTOMATIC,
+          min_content_height: 200,
+          vexpand: true
+        });
+        const listBox = new Gtk7.ListBox({
+          selection_mode: Gtk7.SelectionMode.NONE,
+          css_classes: ["boxed-list"]
+        });
+        const mockDevices = [
+          { name: "Samsung A53 (Erfan)", type: "phone", status: "Connected" },
+          { name: "Linux Laptop", type: "computer", status: "Offline" }
+        ];
+        mockDevices.forEach((device) => {
+          const row = new adw_1_default2.ActionRow({
+            title: device.name,
+            subtitle: device.status
+          });
+          const icon = new Gtk7.Image({
+            icon_name: device.type === "phone" ? "phone-symbolic" : "computer-symbolic"
+          });
+          row.add_prefix(icon);
+          const disconnectBtn = new Gtk7.Button({
+            icon_name: "user-trash-symbolic",
+            valign: Gtk7.Align.CENTER,
+            css_classes: ["destructive-action", "flat"]
+          });
+          disconnectBtn.connect("clicked", () => {
+            listBox.remove(row);
+          });
+          row.add_suffix(disconnectBtn);
+          listBox.append(row);
+        });
+        scrolledWindow.set_child(listBox);
+        contentArea.append(scrolledWindow);
+        dialog.add_button("Close", Gtk7.ResponseType.CLOSE);
+        dialog.connect("response", () => {
+          dialog.destroy();
+        });
+        dialog.present();
+      }
+    };
+  }
+});
+
+// src/Pages/camera-page.ts
+import Gtk8 from "gi://Gtk";
+var CameraPage;
+var init_camera_page = __esm({
+  "src/Pages/camera-page.ts"() {
+    "use strict";
+    init_adw_12();
+    CameraPage = class {
+      createCameraPage() {
+        const page = new adw_1_default2.PreferencesPage();
+        const group = new adw_1_default2.PreferencesGroup({
+          title: "Camera & Gallery Roll",
+          description: "Photos and screenshots ready to transfer"
+        });
+        const rowPhoto1 = new adw_1_default2.ActionRow({
+          title: "Screenshot_2026-07-21.png",
+          subtitle: "1.2 MB \u2022 Today, 14:20"
+        });
+        rowPhoto1.add_prefix(new Gtk8.Image({
+          icon_name: "image-x-generic-symbolic",
+          pixel_size: 24
+        }));
+        const rowPhoto2 = new adw_1_default2.ActionRow({
+          title: "IMG_48291.jpg",
+          subtitle: "4.8 MB \u2022 Yesterday"
+        });
+        rowPhoto2.add_prefix(new Gtk8.Image({
+          icon_name: "image-x-generic-symbolic",
+          pixel_size: 24
+        }));
+        group.add(rowPhoto1);
+        group.add(rowPhoto2);
+        page.add(group);
+        return page;
+      }
+    };
+  }
+});
+
+// src/Core/auth-service.ts
+var AuthService;
+var init_auth_service = __esm({
+  "src/Core/auth-service.ts"() {
+    "use strict";
+    AuthService = class {
+      constructor(api, settings) {
+        this.api = api;
+        this.settings = settings;
+      }
+      api;
+      settings;
+      async login(username, password, remember = true) {
+        const response = await this.api.post("loginUser", {
+          "email": username,
+          "password": password
+        });
+        const data = response.data;
+        console.log(response);
+        const xsrfToken = data.xsrfToken ?? data.xsrfToken ?? "";
+        const sessionToken = data.sessionToken ?? data.sessionToken ?? "";
+        this.settings.username = data.username ?? username;
+        this.settings.rememberLogin = remember;
+        this.settings.loginUser = true;
+        return true;
+      }
+      logout() {
+        this.settings.clearSession();
+      }
+      isLoggedIn() {
+        return true;
+      }
+    };
+  }
+});
+
+// src/Core/settings-store.ts
+import Gio6 from "gi://Gio?version=2.0";
+var SettingsStore;
+var init_settings_store = __esm({
+  "src/Core/settings-store.ts"() {
+    "use strict";
+    SettingsStore = class {
+      settings;
+      constructor() {
+        this.settings = new Gio6.Settings({ schema_id: "com.nearby.sendme.app" });
+      }
+      get loginUser() {
+        return this.settings.get_boolean("login-user");
+      }
+      set loginUser(value) {
+        this.settings.set_boolean("login-user", value);
+      }
+      get rememberLogin() {
+        return this.settings.get_boolean("remember-login");
+      }
+      set rememberLogin(value) {
+        this.settings.set_boolean("remember-login", value);
+      }
+      get accessToken() {
+        return this.settings.get_string("access-token");
+      }
+      set accessToken(value) {
+        this.settings.set_string("access-token", value);
+      }
+      get refreshToken() {
+        return this.settings.get_string("refresh-token");
+      }
+      set refreshToken(value) {
+        this.settings.set_string("refresh-token", value);
+      }
+      get username() {
+        return this.settings.get_string("username");
+      }
+      set username(value) {
+        this.settings.set_string("username", value);
+      }
+      get deviceName() {
+        return this.settings.get_string("device-name");
+      }
+      set deviceName(value) {
+        this.settings.set_string("device-name", value);
+      }
+      get downloadDir() {
+        return this.settings.get_string("download-dir");
+      }
+      set downloadDir(value) {
+        this.settings.set_string("download-dir", value);
+      }
+      get lastPage() {
+        return this.settings.get_string("last-page");
+      }
+      set lastPage(value) {
+        this.settings.set_string("last-page", value);
+      }
+      isLoginWithOutTokens() {
+        return this.username != "";
+      }
+      isLoggedIn() {
+        return this.rememberLogin && this.accessToken.trim().length > 0;
+      }
+      saveTokens(accessToken, refreshToken) {
+        this.accessToken = accessToken;
+        this.refreshToken = refreshToken;
+      }
+      clearSession() {
+        this.accessToken = "";
+        this.refreshToken = "";
+        this.username = "";
+        this.rememberLogin = false;
+      }
+      getAll() {
+        return {
+          rememberLogin: this.rememberLogin,
+          accessToken: this.accessToken,
+          refreshToken: this.refreshToken,
+          username: this.username,
+          deviceName: this.deviceName,
+          downloadDir: this.downloadDir,
+          lastPage: this.lastPage
+        };
+      }
+    };
+  }
+});
+
+// src/Core/CacheManager.ts
+var CacheManager;
+var init_CacheManager = __esm({
+  "src/Core/CacheManager.ts"() {
+    "use strict";
+    CacheManager = class {
+      cache;
+      timestamps;
+      defaultTTL;
+      maxSize;
+      enableLogging;
+      constructor(options = {}) {
+        this.cache = /* @__PURE__ */ new Map();
+        this.timestamps = /* @__PURE__ */ new Map();
+        this.defaultTTL = options.defaultTTL || 5 * 60 * 1e3;
+        this.maxSize = options.maxSize || 100;
+        this.enableLogging = options.enableLogging || false;
+      }
+      generateKey(url, params = {}, filters = {}) {
+        const sortedPayload = {
+          url,
+          params,
+          filters
+        };
+        const sortedParams = JSON.stringify(
+          sortedPayload,
+          Object.keys(sortedPayload).sort()
+        );
+        return btoa(sortedParams);
+      }
+      set(key, data, ttl = this.defaultTTL) {
+        if (this.cache.size >= this.maxSize) {
+          const oldestKey = this.timestamps.keys().next().value;
+          if (oldestKey) {
+            this.delete(oldestKey);
+          }
+        }
+        this.cache.set(key, data);
+        this.timestamps.set(key, {
+          createdAt: Date.now(),
+          ttl
+        });
+        if (this.enableLogging) {
+          console.log(`[Cache] SET: ${key.substring(0, 20)}...`);
+        }
+      }
+      get(key) {
+        if (!this.cache.has(key)) {
+          return null;
+        }
+        const timestamp = this.timestamps.get(key);
+        if (!timestamp) {
+          return null;
+        }
+        const now = Date.now();
+        if (now - timestamp.createdAt > timestamp.ttl) {
+          this.delete(key);
+          if (this.enableLogging) {
+            console.log(`[Cache] EXPIRED: ${key.substring(0, 20)}...`);
+          }
+          return null;
+        }
+        if (this.enableLogging) {
+          console.log(`[Cache] HIT: ${key.substring(0, 20)}...`);
+        }
+        return this.cache.get(key) ?? null;
+      }
+      delete(key) {
+        this.cache.delete(key);
+        this.timestamps.delete(key);
+        if (this.enableLogging) {
+          console.log(`[Cache] DELETE: ${key.substring(0, 20)}...`);
+        }
+      }
+      clear() {
+        this.cache.clear();
+        this.timestamps.clear();
+        if (this.enableLogging) {
+          console.log("[Cache] CLEARED");
+        }
+      }
+      invalidateByPattern(pattern) {
+        const regex = new RegExp(pattern);
+        const keysToDelete = [];
+        for (const key of this.cache.keys()) {
+          if (regex.test(atob(key))) {
+            keysToDelete.push(key);
+          }
+        }
+        keysToDelete.forEach((key) => this.delete(key));
+        if (this.enableLogging) {
+          console.log(
+            `[Cache] INVALIDATED ${keysToDelete.length} entries matching: ${pattern}`
+          );
+        }
+      }
+      getStats() {
+        return {
+          size: this.cache.size,
+          maxSize: this.maxSize,
+          entries: Array.from(this.timestamps.entries()).map(([key, data]) => ({
+            key: atob(key),
+            age: Date.now() - data.createdAt,
+            ttl: data.ttl
+          }))
+        };
+      }
+    };
+  }
+});
+
+// src/Services/ApiClientBase.ts
+import GLib5 from "gi://GLib?version=2.0";
+import Gio7 from "gi://Gio?version=2.0";
+import Soup from "gi://Soup?version=3.0";
+var HttpError, cacheManager, ApiClientBase;
+var init_ApiClientBase = __esm({
+  "src/Services/ApiClientBase.ts"() {
+    "use strict";
+    init_CacheManager();
+    HttpError = class extends Error {
+      status;
+      statusText;
+      data;
+      constructor(status, statusText, data = null) {
+        super(`HTTP ${status} ${statusText}`);
+        this.name = "HttpError";
+        this.status = status;
+        this.statusText = statusText;
+        this.data = data;
+      }
+    };
+    cacheManager = new CacheManager({
+      defaultTTL: 5 * 60 * 1e3,
+      // 5 minutes
+      maxSize: 100,
+      enableLogging: false
+      // Set to true for debugging
+    });
+    ApiClientBase = class {
+      baseURL;
+      confirmPasswordBaseURL;
+      session;
+      cookieJar;
+      enableCache;
+      cacheTTL;
+      timeoutMs;
+      useBearerAuth;
+      xsrfToken = null;
+      sessionInitialized = false;
+      getAccessToken;
+      getRefreshToken;
+      setTokens;
+      clearTokens;
+      onUnauthorized;
+      constructor(baseURL, options = {}) {
+        this.baseURL = baseURL.replace(/\/+$/, "");
+        this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(/\/+$/, "");
+        this.enableCache = options.enableCache !== false;
+        this.cacheTTL = options.cacheTTL ?? 5 * 60 * 1e3;
+        this.timeoutMs = options.timeoutMs ?? 3e4;
+        this.useBearerAuth = options.useBearerAuth ?? false;
+        this.getAccessToken = options.getAccessToken;
+        this.getRefreshToken = options.getRefreshToken;
+        this.setTokens = options.setTokens;
+        this.clearTokens = options.clearTokens;
+        this.onUnauthorized = options.onUnauthorized;
+        this.session = new Soup.Session();
+        this.cookieJar = new Soup.CookieJar();
+        this.cookieJar.set_accept_policy(Soup.CookieJarAcceptPolicy.ALWAYS);
+        this.session.add_feature(this.cookieJar);
+        this.session.set_property("user-agent", "MyApp/1.0");
+      }
+      detectResponseType(message) {
+        try {
+          const contentType = message.response_headers.get_content_type() ?? "";
+          console.log(`\u{1F4E1} Content-Type: "${contentType}"`);
+          if (contentType.includes("application/json") || contentType.includes("+json")) {
+            return "json";
+          }
+          if (contentType.startsWith("text/") || contentType.includes("application/xml") || contentType.includes("application/javascript")) {
+            return "text";
+          }
+          return "bytes";
+        } catch (error) {
+          console.warn("Failed to detect response type:", error);
+          return "text";
+        }
+      }
+      async fetchCsrfToken() {
+        return new Promise((resolve, reject) => {
+          const baseUrl = this.baseURL.replace(/\/api$/, "");
+          const url = `${baseUrl}/sanctum/csrf-cookie`;
+          console.log(`\u{1F510} Fetching CSRF from: ${url}`);
+          const message = Soup.Message.new("GET", url);
+          if (!message) {
+            reject(new Error("Failed to create CSRF request"));
+            return;
+          }
+          message.request_headers.append("Accept", "application/json");
+          message.request_headers.append("X-Requested-With", "XMLHttpRequest");
+          message.request_headers.append("User-Agent", "MyApp/1.0");
+          this.session.send_and_read_async(
+            message,
+            GLib5.PRIORITY_DEFAULT,
+            null,
+            (_session, result) => {
+              try {
+                const bytes = this.session.send_and_read_finish(result);
+                const status = message.get_status();
+                console.log(`\u{1F4E1} CSRF response status: ${status}`);
+                if (status === 204 || status >= 200 && status < 300) {
+                  let token = null;
+                  message.response_headers.foreach((name, value) => {
+                    if (name.toLowerCase() === "set-cookie") {
+                      console.log(`\u{1F4E1} Set-Cookie: ${value}`);
+                      const match = value.match(/XSRF-TOKEN=([^;]+)/);
+                      if (match) {
+                        try {
+                          token = decodeURIComponent(match[1]);
+                          console.log(`\u2705 XSRF token extracted: ${token.substring(0, 20)}...`);
+                        } catch {
+                          token = match[1];
+                          console.log(`\u2705 XSRF token extracted (raw): ${token.substring(0, 20)}...`);
+                        }
+                      }
+                    }
+                  });
+                  if (token) {
+                    this.xsrfToken = token;
+                    this.sessionInitialized = true;
+                    resolve();
+                    return;
+                  }
+                  GLib5.timeout_add(GLib5.PRIORITY_DEFAULT, 300, () => {
+                    const cookieToken = this.getXsrfTokenFromCookieJar();
+                    if (cookieToken) {
+                      this.xsrfToken = cookieToken;
+                      this.sessionInitialized = true;
+                      console.log(`\u2705 XSRF token from cookie jar: ${cookieToken.substring(0, 20)}...`);
+                    } else {
+                      console.warn("\u26A0\uFE0F No XSRF token found");
+                    }
+                    resolve();
+                    return GLib5.SOURCE_REMOVE;
+                  });
+                } else {
+                  reject(new Error(`Failed to fetch CSRF: ${status}`));
+                }
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      getXsrfTokenFromCookieJar() {
+        try {
+          const cookies = this.cookieJar.all_cookies();
+          console.log(`\u{1F36A} Cookie jar has ${cookies.length} cookies`);
+          for (const cookie of cookies) {
+            if (cookie.name === "XSRF-TOKEN") {
+              try {
+                return decodeURIComponent(cookie.value);
+              } catch {
+                return cookie.value;
+              }
+            }
+          }
+          return null;
+        } catch (error) {
+          console.warn("Failed to get XSRF from cookie jar:", error);
+          return null;
+        }
+      }
+      getXsrfToken() {
+        if (this.xsrfToken) {
+          return this.xsrfToken;
+        }
+        const token = this.getXsrfTokenFromCookieJar();
+        if (token) {
+          this.xsrfToken = token;
+          return token;
+        }
+        return null;
+      }
+      async ensureCsrfToken() {
+        if (this.useBearerAuth) {
+          return;
+        }
+        if (this.sessionInitialized && this.xsrfToken) {
+          return;
+        }
+        const existingToken = this.getXsrfToken();
+        if (existingToken) {
+          this.sessionInitialized = true;
+          return;
+        }
+        console.log("\u{1F504} Fetching CSRF token...");
+        await this.fetchCsrfToken();
+      }
+      async get(endpoint, params = {}, filters = {}, cacheOptions = {}) {
+        const useCache = cacheOptions.cache !== false && this.enableCache;
+        const ttl = cacheOptions.ttl ?? this.cacheTTL;
+        const query = this.mergeQuery(params, filters);
+        if (useCache) {
+          const cacheKey = cacheManager.generateKey(endpoint, params, filters);
+          const cachedData = cacheManager.get(cacheKey);
+          if (cachedData !== null) {
+            return cachedData;
+          }
+          const response2 = await this.request("GET", endpoint, { query });
+          cacheManager.set(cacheKey, response2.data, ttl);
+          return response2.data;
+        }
+        const response = await this.request("GET", endpoint, { query });
+        return response.data;
+      }
+      async post(endpoint, body = {}) {
+        await this.ensureCsrfToken();
+        const response = await this.request("POST", endpoint, { body });
+        this.invalidateCache(endpoint);
+        return response;
+      }
+      async postWeb(endpoint, body = {}) {
+        const baseURL = this.confirmPasswordBaseURL ?? MainUrls.ConfirmPasswordUrl;
+        const response = await this.request("POST", endpoint, {
+          body,
+          baseURL,
+          skipAuthRefresh: true
+        });
+        this.invalidateCache(endpoint);
+        return response;
+      }
+      async put(endpoint, body = {}) {
+        await this.ensureCsrfToken();
+        const response = await this.request("PUT", endpoint, { body });
+        this.invalidateCache(endpoint);
+        return response;
+      }
+      async patch(endpoint, body = {}) {
+        await this.ensureCsrfToken();
+        const response = await this.request("PATCH", endpoint, { body });
+        this.invalidateCache(endpoint);
+        return response;
+      }
+      async delete(endpoint) {
+        await this.ensureCsrfToken();
+        const response = await this.request("DELETE", endpoint);
+        this.invalidateCache(endpoint);
+        return response;
+      }
+      invalidateCache(endpoint) {
+        const baseEndpoint = endpoint.replace(/\/\d+\/?$/, "");
+        cacheManager.invalidateByPattern(baseEndpoint);
+      }
+      async request(method, endpoint, options = {}) {
+        try {
+          return await this.sendRequest(method, endpoint, options);
+        } catch (error) {
+          if (error instanceof HttpError && error.status === 401 && this.useBearerAuth && !options.skipAuthRefresh && await this.tryRefreshToken()) {
+            return await this.sendRequest(method, endpoint, {
+              ...options,
+              skipAuthRefresh: true
+            });
+          }
+          throw error;
+        }
+      }
+      async tryRefreshToken() {
+        const refreshToken = this.getRefreshToken?.();
+        if (!refreshToken) {
+          this.clearTokens?.();
+          this.onUnauthorized?.();
+          return false;
+        }
+        try {
+          const refreshResponse = await this.sendRequest("POST", "/auth/refresh", {
+            body: { refresh: refreshToken },
+            skipAuthRefresh: true
+          });
+          const data = refreshResponse.data;
+          const newAccessToken = data.access ?? data.access_token;
+          const newRefreshToken = data.refresh ?? data.refresh_token;
+          if (newAccessToken && newRefreshToken) {
+            this.setTokens?.(newAccessToken, newRefreshToken);
+            return true;
+          }
+          this.clearTokens?.();
+          this.onUnauthorized?.();
+          return false;
+        } catch {
+          this.clearTokens?.();
+          this.onUnauthorized?.();
+          return false;
+        }
+      }
+      async sendRequest(method, endpoint, options = {}) {
+        const baseURL = (options.baseURL ?? this.baseURL).replace(/\/+$/, "");
+        const url = this.buildUrl(baseURL, endpoint, options.query);
+        console.log(`\u{1F4E1} ${method} ${url}`);
+        const message = Soup.Message.new(method, url);
+        if (!message) {
+          throw new Error(`Failed to create request for ${method} ${url}`);
+        }
+        const headers = this.buildHeaders(options.headers, options.body);
+        console.log(`\u{1F4E1} Headers:`, JSON.stringify(headers, null, 2));
+        for (const [key, value] of Object.entries(headers)) {
+          message.request_headers.append(key, value);
+        }
+        if (options.body !== void 0 && options.body !== null && method !== "GET") {
+          if (options.body instanceof Uint8Array) {
+            message.set_request_body_from_bytes(
+              "application/octet-stream",
+              new GLib5.Bytes(options.body)
+            );
+          } else {
+            const json = JSON.stringify(options.body);
+            console.log(`\u{1F4E1} Request body: ${json}`);
+            const bytes2 = new TextEncoder().encode(json);
+            message.set_request_body_from_bytes(
+              "application/json",
+              new GLib5.Bytes(bytes2)
+            );
+          }
+        }
+        const bytes = await this.sendAsync(message, options.timeoutMs ?? this.timeoutMs);
+        const responseType = options.responseType ?? this.detectResponseType(message);
+        const data = this.parseResponseBody(bytes, responseType);
+        const status = message.get_status();
+        const statusText = message.get_reason_phrase() ?? "";
+        const responseHeaders = this.readResponseHeaders(message);
+        console.log(`\u{1F4E1} Response status: ${status}, type: ${responseType} , data : ${data}`);
+        if (status < 200 || status >= 300) {
+          throw new HttpError(status, statusText, data);
+        }
+        return {
+          status,
+          data,
+          headers: responseHeaders
+        };
+      }
+      buildHeaders(extraHeaders, body) {
+        const headers = {
+          Accept: "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          ...extraHeaders
+        };
+        if (!this.useBearerAuth) {
+          const xsrfToken = this.getXsrfToken();
+          if (xsrfToken) {
+            headers["X-XSRF-TOKEN"] = xsrfToken;
+            console.log(`\u2705 Added X-XSRF-TOKEN: ${xsrfToken.substring(0, 20)}...`);
+          } else {
+            console.warn("\u26A0\uFE0F No XSRF token available for headers");
+          }
+        }
+        if (this.useBearerAuth) {
+          const token = this.getAccessToken?.();
+          if (token) {
+            headers.Authorization = `Bearer ${token}`;
+          }
+        }
+        if (!(body instanceof Uint8Array) && !headers["Content-Type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+        return headers;
+      }
+      debugCookies() {
+        try {
+          console.log("=== Cookie Jar Debug ===");
+          const cookies = this.cookieJar.all_cookies();
+          console.log(`\u{1F4E6} Cookie jar has ${cookies.length} cookies`);
+          for (const cookie of cookies) {
+            console.log(`\u{1F36A} ${cookie.name} = ${cookie.value.substring(0, 50)}...`);
+            console.log(`   Domain: ${cookie.domain}, Path: ${cookie.path}`);
+          }
+          console.log(`\u{1F4CC} Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`);
+          console.log(`\u{1F4CC} Session initialized: ${this.sessionInitialized}`);
+          console.log("=========================");
+        } catch (error) {
+          console.warn("Failed to debug cookies:", error);
+        }
+      }
+      async refreshCsrfToken() {
+        this.xsrfToken = null;
+        this.sessionInitialized = false;
+        await this.fetchCsrfToken();
+      }
+      async loginUser(email, password) {
+        try {
+          console.log("\u{1F504} Starting login...");
+          await this.ensureCsrfToken();
+          const baseUrl = this.baseURL.replace(/\/api$/, "");
+          const url = `${baseUrl}/loginUser`;
+          const body = {
+            email,
+            password,
+            appKey: "kE1vAoZ6p9woFMk6UUTle+yD5nwEeDYUO4siHKf4fn0=",
+            appName: "Soundora"
+          };
+          console.log(`\u{1F4E1} POST ${url}`);
+          console.log(`\u{1F4E1} Body:`, body);
+          const message = Soup.Message.new("POST", url);
+          if (!message) {
+            throw new Error("Failed to create login request");
+          }
+          const token = this.getXsrfToken();
+          console.log(`\u{1F4E1} Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`);
+          message.request_headers.append("Accept", "application/json");
+          message.request_headers.append("Content-Type", "application/json");
+          message.request_headers.append("X-Requested-With", "XMLHttpRequest");
+          if (token) {
+            message.request_headers.append("X-XSRF-TOKEN", token);
+          }
+          const jsonBody = JSON.stringify(body);
+          const bytes = new TextEncoder().encode(jsonBody);
+          message.set_request_body_from_bytes("application/json", new GLib5.Bytes(bytes));
+          const responseBytes = await this.sendAsync(message, this.timeoutMs);
+          const status = message.get_status();
+          const statusText = message.get_reason_phrase() ?? "";
+          const responseText = new TextDecoder().decode(responseBytes.toArray());
+          console.log(`\u{1F4E1} Login response status: ${status} ${statusText}`);
+          console.log(`\u{1F4E1} Login response body: ${responseText.substring(0, 200)}...`);
+          if (status === 200) {
+            try {
+              const user = JSON.parse(responseText);
+              console.log(`\u2705 Login successful for: ${user.email || user.name}`);
+              return user;
+            } catch (parseError) {
+              console.error("\u274C Failed to parse login response:", parseError);
+              return null;
+            }
+          } else {
+            console.error(`\u274C Login failed with status ${status}: ${responseText}`);
+            return null;
+          }
+        } catch (error) {
+          console.error("\u274C Login error:", error);
+          return null;
+        }
+      }
+      buildUrl(baseURL, endpoint, query) {
+        const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+        let url = `${baseURL}${normalizedEndpoint}`;
+        if (!query) {
+          return url;
+        }
+        const parts = [];
+        for (const [key, value] of Object.entries(query)) {
+          if (value === void 0 || value === null) {
+            continue;
+          }
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              if (item === void 0 || item === null) {
+                continue;
+              }
+              parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+            }
+          } else {
+            parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+          }
+        }
+        if (parts.length > 0) {
+          url += `?${parts.join("&")}`;
+        }
+        return url;
+      }
+      mergeQuery(params, filters) {
+        return { ...params, ...filters };
+      }
+      readResponseHeaders(message) {
+        const headers = {};
+        message.response_headers.foreach((name, value) => {
+          headers[name] = value;
+        });
+        return headers;
+      }
+      parseResponseBody(bytes, responseType) {
+        const raw = bytes.toArray();
+        if (responseType === "bytes") {
+          return raw;
+        }
+        const text = new TextDecoder().decode(raw);
+        if (responseType === "text") {
+          return text;
+        }
+        if (!text.trim()) {
+          return null;
+        }
+        try {
+          return JSON.parse(text);
+        } catch (error) {
+          console.warn("Failed to parse JSON:", text.substring(0, 100));
+          return text;
+        }
+      }
+      async sendAsync(message, timeoutMs) {
+        return await new Promise((resolve, reject) => {
+          const cancellable = new Gio7.Cancellable();
+          let finished = false;
+          const timeoutId = GLib5.timeout_add(GLib5.PRIORITY_DEFAULT, timeoutMs, () => {
+            if (!finished) {
+              cancellable.cancel();
+            }
+            return GLib5.SOURCE_REMOVE;
+          });
+          this.session.send_and_read_async(
+            message,
+            GLib5.PRIORITY_DEFAULT,
+            cancellable,
+            (_session, result) => {
+              finished = true;
+              if (timeoutId > 0) {
+                GLib5.source_remove(timeoutId);
+              }
+              try {
+                const bytes = this.session.send_and_read_finish(result);
+                resolve(bytes);
+              } catch (error) {
+                if (cancellable.is_cancelled()) {
+                  reject(new Error(`Request timeout after ${timeoutMs}ms`));
+                  return;
+                }
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+    };
+  }
+});
+
+// src/Pages/login.ts
+import Gtk9 from "gi://Gtk?version=4.0";
+import Adw2 from "gi://Adw?version=1";
+import GObject3 from "gi://GObject?version=2.0";
+var LoginDialog;
+var init_login = __esm({
+  "src/Pages/login.ts"() {
+    "use strict";
+    LoginDialog = GObject3.registerClass(
+      class LoginDialog2 extends Adw2.Window {
+        authService;
+        emailEntry = null;
+        passwordEntry = null;
+        errorLabel = null;
+        loginButton = null;
+        spinner = null;
+        constructor(parent, authService) {
+          super({
+            transient_for: parent,
+            modal: true,
+            title: "Welcome to SendMe",
+            default_width: 400,
+            default_height: 480,
+            resizable: false,
+            deletable: false
+          });
+          this.authService = authService;
+          const mainBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.VERTICAL,
+            spacing: 0,
+            margin_top: 0,
+            margin_bottom: 0,
+            margin_start: 0,
+            margin_end: 0
+          });
+          const headerBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.VERTICAL,
+            spacing: 12,
+            margin_top: 32,
+            margin_bottom: 24,
+            margin_start: 24,
+            margin_end: 24,
+            halign: Gtk9.Align.CENTER
+          });
+          const appIcon = new Gtk9.Image({
+            icon_name: "network-wireless-symbolic",
+            pixel_size: 80
+          });
+          appIcon.add_css_class("accent");
+          const titleLabel = new Gtk9.Label({
+            label: "SendMe",
+            css_classes: ["title-1"],
+            halign: Gtk9.Align.CENTER
+          });
+          const subtitleLabel = new Gtk9.Label({
+            label: "Local File Sharing & Sync",
+            css_classes: ["dim-label"],
+            halign: Gtk9.Align.CENTER
+          });
+          headerBox.append(appIcon);
+          headerBox.append(titleLabel);
+          headerBox.append(subtitleLabel);
+          const warningBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.HORIZONTAL,
+            spacing: 8,
+            margin_top: 8,
+            margin_bottom: 8,
+            margin_start: 24,
+            margin_end: 24
+          });
+          warningBox.add_css_class("warning-box");
+          const warningIcon = new Gtk9.Image({
+            icon_name: "dialog-warning-symbolic",
+            pixel_size: 20
+          });
+          warningIcon.add_css_class("warning-icon");
+          const warningLabel = new Gtk9.Label({
+            label: "Please login to use our service",
+            wrap: true,
+            xalign: 0
+          });
+          warningLabel.add_css_class("warning-text");
+          warningBox.append(warningIcon);
+          warningBox.append(warningLabel);
+          const formBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.VERTICAL,
+            spacing: 12,
+            margin_top: 16,
+            margin_bottom: 16,
+            margin_start: 24,
+            margin_end: 24
+          });
+          const emailBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.VERTICAL,
+            spacing: 4
+          });
+          const emailLabel = new Gtk9.Label({
+            label: "Email Address",
+            css_classes: ["dim-label", "caption"],
+            halign: Gtk9.Align.START
+          });
+          this.emailEntry = new Gtk9.Entry({
+            placeholder_text: "Enter your email",
+            css_classes: ["rounded"]
+          });
+          this.emailEntry.set_icon_from_icon_name(Gtk9.EntryIconPosition.PRIMARY, "user-available-symbolic");
+          this.emailEntry.set_icon_tooltip_text(Gtk9.EntryIconPosition.PRIMARY, "Email");
+          emailBox.append(emailLabel);
+          emailBox.append(this.emailEntry);
+          const passwordBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.VERTICAL,
+            spacing: 4
+          });
+          const passwordLabel = new Gtk9.Label({
+            label: "Password",
+            css_classes: ["dim-label", "caption"],
+            halign: Gtk9.Align.START
+          });
+          this.passwordEntry = new Gtk9.Entry({
+            placeholder_text: "Enter your password",
+            visibility: false,
+            css_classes: ["rounded"]
+          });
+          this.passwordEntry.set_icon_from_icon_name(Gtk9.EntryIconPosition.PRIMARY, "dialog-password-symbolic");
+          this.passwordEntry.set_icon_tooltip_text(Gtk9.EntryIconPosition.PRIMARY, "Password");
+          this.passwordEntry.set_icon_from_icon_name(Gtk9.EntryIconPosition.SECONDARY, "eye-not-visible-symbolic");
+          this.passwordEntry.set_icon_tooltip_text(Gtk9.EntryIconPosition.SECONDARY, "Show password");
+          this.passwordEntry.connect("icon-press", (entry, position) => {
+            if (position === Gtk9.EntryIconPosition.SECONDARY) {
+              const isVisible = entry.get_visibility();
+              entry.set_visibility(!isVisible);
+              entry.set_icon_from_icon_name(
+                Gtk9.EntryIconPosition.SECONDARY,
+                isVisible ? "eye-visible-symbolic" : "eye-not-visible-symbolic"
+              );
+            }
+          });
+          passwordBox.append(passwordLabel);
+          passwordBox.append(this.passwordEntry);
+          this.errorLabel = new Gtk9.Label({
+            visible: false,
+            wrap: true,
+            xalign: 0,
+            css_classes: ["error"],
+            margin_top: 4
+          });
+          const buttonBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.HORIZONTAL,
+            spacing: 8,
+            margin_top: 8,
+            halign: Gtk9.Align.END
+          });
+          const cancelButton = new Gtk9.Button({
+            label: "Cancel",
+            css_classes: ["pill"]
+          });
+          cancelButton.connect("clicked", () => {
+            this.close();
+          });
+          const loginButtonBox = new Gtk9.Box({
+            orientation: Gtk9.Orientation.HORIZONTAL,
+            spacing: 8
+          });
+          this.spinner = new Gtk9.Spinner({
+            spinning: false,
+            visible: false
+          });
+          this.loginButton = new Gtk9.Button({
+            label: "Login",
+            css_classes: ["suggested-action", "pill"]
+          });
+          this.loginButton.connect("clicked", () => {
+            this.handleLogin();
+          });
+          loginButtonBox.append(this.spinner);
+          loginButtonBox.append(this.loginButton);
+          buttonBox.append(cancelButton);
+          buttonBox.append(loginButtonBox);
+          formBox.append(emailBox);
+          formBox.append(passwordBox);
+          formBox.append(this.errorLabel);
+          formBox.append(buttonBox);
+          mainBox.append(headerBox);
+          mainBox.append(warningBox);
+          mainBox.append(formBox);
+          const bottomPadding = new Gtk9.Box({
+            margin_bottom: 16
+          });
+          mainBox.append(bottomPadding);
+          this.set_content(mainBox);
+          this.emailEntry.connect("activate", () => {
+            this.passwordEntry?.grab_focus();
+          });
+          this.passwordEntry.connect("activate", () => {
+            this.handleLogin();
+          });
+        }
+        async handleLogin() {
+          if (!this.emailEntry || !this.passwordEntry || !this.loginButton || !this.spinner || !this.errorLabel) {
+            return;
+          }
+          const email = this.emailEntry.get_text().trim();
+          const password = this.passwordEntry.get_text();
+          this.errorLabel.set_visible(false);
+          this.errorLabel.set_label("");
+          if (!email || !password) {
+            this.errorLabel.set_label("Please enter both email and password.");
+            this.errorLabel.set_visible(true);
+            return;
+          }
+          this.spinner.set_visible(true);
+          this.spinner.start();
+          this.loginButton.set_sensitive(false);
+          this.loginButton.set_label("Logging in...");
+          try {
+            const success = await this.authService.login(email, password, false);
+            if (!success) {
+              this.errorLabel.set_label("Invalid email or password.");
+              this.errorLabel.set_visible(true);
+              this.loginButton.set_sensitive(true);
+              this.loginButton.set_label("Login");
+              this.spinner.stop();
+              this.spinner.set_visible(false);
+              return;
+            }
+            this.close();
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.errorLabel.set_label(`Login failed: ${message}`);
+            this.errorLabel.set_visible(true);
+            this.loginButton.set_sensitive(true);
+            this.loginButton.set_label("Login");
+            this.spinner.stop();
+            this.spinner.set_visible(false);
+          }
+        }
+      }
+    );
+  }
+});
+
+// src/Core/urls.ts
+var AppUrls;
+var init_urls = __esm({
+  "src/Core/urls.ts"() {
+    "use strict";
+    AppUrls = {
+      apiBaseUrl: "http://localhost:8000/api",
+      webBaseUrl: "http://localhost:8000",
+      loginUser: "/loginUser"
+    };
+  }
+});
+
+// src/Core/discoveryService.ts
+import GLib6 from "gi://GLib";
+import Notify2 from "gi://Notify";
+var DiscoveryService;
+var init_discoveryService = __esm({
+  "src/Core/discoveryService.ts"() {
+    "use strict";
+    init_gio_2();
+    init_FileManager();
+    DiscoveryService = class {
+      socket = null;
+      pairManager;
+      fileManager;
+      fileService = null;
+      discoveryCallbacks = [];
+      constructor(pairManager) {
+        this.fileManager = new FileManager();
+        this.pairManager = pairManager;
+        Notify2.init("SendMe");
+      }
+      start() {
+        this.startUdp();
+      }
+      startUdp() {
+        this.socket = new gio_2_default.Socket({
+          family: gio_2_default.SocketFamily.IPV4,
+          type: gio_2_default.SocketType.DATAGRAM,
+          protocol: gio_2_default.SocketProtocol.UDP
+        });
+        this.socket.init(null);
+        this.socket.set_blocking(false);
+        this.socket.bind(
+          new gio_2_default.InetSocketAddress({
+            address: gio_2_default.InetAddress.new_any(gio_2_default.SocketFamily.IPV4),
+            port: 45454
+          }),
+          true
+        );
+        print("UDP Discovery started on port 45454");
+        this.listen();
+      }
+      listen() {
+        if (!this.socket) return;
+        const source = this.socket.create_source(GLib6.IOCondition.IN, null);
+        source.set_callback(() => {
+          try {
+            if (!this.socket) {
+              return true;
+            }
+            const result = this.socket.receive_bytes_from(4096, 0, null);
+            const bytes = result[0];
+            const sender = result[1];
+            if (!bytes || !sender) {
+              return true;
+            }
+            const data = bytes.get_data();
+            if (!data || data.length === 0) {
+              return true;
+            }
+            const message = new TextDecoder("utf-8").decode(data);
+            print(`UDP RECEIVED: ${message}`);
+            let packet;
+            try {
+              packet = JSON.parse(message);
+            } catch (e) {
+              print(`UDP JSON ERROR: ${e}`);
+              return true;
+            }
+            if (packet.type !== "DISCOVERY") {
+              return true;
+            }
+            const address = sender;
+            const ip = address.get_address().to_string();
+            print(`ANDROID FOUND: ${packet.name} ${ip}`);
+            const device = {
+              id: packet.id ?? "android",
+              name: packet.name ?? "Android",
+              ip,
+              os: packet.os ?? "Android",
+              lastSeen: Date.now()
+            };
+            this.pairManager.setDevice(device);
+            this.notifyDeviceFound(device);
+            this.reply(sender);
+          } catch (e) {
+            print(`\u274C UDP receive error: ${e}`);
+          }
+          return true;
+        });
+        source.attach(null);
+      }
+      reply(sender) {
+        if (!this.socket || !sender) {
+          return;
+        }
+        const response = JSON.stringify({
+          type: "SENDME_PC",
+          id: GLib6.get_host_name(),
+          name: GLib6.get_real_name(),
+          hostname: GLib6.get_host_name(),
+          username: GLib6.get_user_name(),
+          os: GLib6.get_os_info("PRETTY_NAME"),
+          version: "1.0"
+        });
+        const data = new TextEncoder().encode(response);
+        this.socket.send_to(sender, data, null);
+        const address = sender;
+        print(`Discovery response sent to ${address.get_address().to_string()}`);
+      }
+      // Method to wait for device discovery
+      waitForDevice(timeout = 3e4) {
+        return new Promise((resolve, reject) => {
+          const existingDevice = this.pairManager.getDevice();
+          if (existingDevice) {
+            resolve(existingDevice);
+            return;
+          }
+          let timeoutId = null;
+          const callback = (device) => {
+            if (timeoutId) {
+              GLib6.source_remove(timeoutId);
+              timeoutId = null;
+            }
+            this.removeDiscoveryCallback(callback);
+            resolve(device);
+          };
+          this.addDiscoveryCallback(callback);
+          timeoutId = GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, timeout, () => {
+            timeoutId = null;
+            this.removeDiscoveryCallback(callback);
+            reject(new Error("Device discovery timeout"));
+            return false;
+          });
+        });
+      }
+      // Callback management
+      addDiscoveryCallback(callback) {
+        this.discoveryCallbacks.push(callback);
+      }
+      removeDiscoveryCallback(callback) {
+        const index = this.discoveryCallbacks.indexOf(callback);
+        if (index > -1) {
+          this.discoveryCallbacks.splice(index, 1);
+        }
+      }
+      notifyDeviceFound(device) {
+        this.discoveryCallbacks.forEach((callback) => {
+          try {
+            callback(device);
+          } catch (e) {
+            print("Error in discovery callback:", e);
+          }
+        });
+      }
+      stop() {
+        if (this.socket) {
+          try {
+            this.socket.close(null);
+          } catch (e) {
+          }
+          this.socket = null;
+        }
+      }
+    };
+  }
+});
+
+// src/main.ts
+import Gtk10 from "gi://Gtk?version=4.0";
+import Adw3 from "gi://Adw?version=1";
+import Gio8 from "gi://Gio?version=2.0";
+import GLib7 from "gi://GLib?version=2.0";
+import Gdk2 from "gi://Gdk?version=4.0";
+var require_main = __commonJS({
+  "src/main.ts"() {
+    init_phone_page();
+    init_send_page();
+    init_sms_page();
+    init_receive_page();
+    init_music_page();
+    init_settings_page();
+    init_camera_page();
+    init_auth_service();
+    init_settings_store();
+    init_ApiClientBase();
+    init_login();
+    init_urls();
+    init_discoveryService();
+    init_PairManager();
+    init_TcpClient();
+    Adw3.init();
+    var SendMeApp = class {
+      app;
+      settingsStore;
+      apiClient;
+      authService;
+      mainWindow = null;
+      musicPage = null;
+      discoveryService;
+      pairManager;
+      sendPage = null;
+      isLoginShown = false;
+      currentContent = null;
+      isPair = false;
+      isShowingMainUI = false;
+      discoveryCallback = null;
+      tcpClient = null;
+      constructor() {
+        this.pairManager = new PairManager();
+        this.discoveryService = new DiscoveryService(this.pairManager);
+        this.app = new Adw3.Application({
+          application_id: "com.nearby.sendme.app",
+          flags: Gio8.ApplicationFlags.FLAGS_NONE
+        });
+        this.settingsStore = new SettingsStore();
+        this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+          getAccessToken: () => this.settingsStore.accessToken,
+          getRefreshToken: () => this.settingsStore.refreshToken,
+          setTokens: (access, refresh) => this.settingsStore.saveTokens(access, refresh),
+          clearTokens: () => this.settingsStore.clearSession(),
+          onUnauthorized: () => {
+            this.showLogin();
+          }
+        });
+        this.authService = new AuthService(this.apiClient, this.settingsStore);
+        this.loadCss();
+        this.app.connect("activate", () => this.onActivate());
+      }
+      loadCss() {
+        try {
+          const cssProvider = new Gtk10.CssProvider();
+          const cssFile = Gio8.File.new_for_path("style.css");
+          if (cssFile.query_exists(null)) {
+            const [success, cssData] = cssFile.load_contents(null);
+            if (success) {
+              cssProvider.load_from_data(new TextDecoder().decode(cssData), 1);
+              const display = Gdk2.Display.get_default();
+              if (display) {
+                Gtk10.StyleContext.add_provider_for_display(
+                  display,
+                  cssProvider,
+                  Gtk10.STYLE_PROVIDER_PRIORITY_APPLICATION
+                );
+                print("CSS loaded successfully");
+              }
+            }
+          } else {
+            print("style.css not found, using default styles");
+            const defaultCss = `
+        .warning-box {
+          background: alpha(#ffd700, 0.08);
+          border: 1px solid alpha(#ffd700, 0.2);
+          border-radius: 8px;
+          padding: 8px 12px;
+          margin: 8px 24px;
+        }
+        .warning-icon { color: #ffd700; }
+        .warning-text { 
+          color: #ffd700;
+          font-weight: 500;
+        }
+        .rounded { border-radius: 8px; }
+        .pill { 
+          border-radius: 20px;
+          padding: 4px 16px;
+        }
+        .accent { color: @accent_color; }
+        .dim-label { opacity: 0.7; }
+        .caption { font-size: 0.9em; }
+        .error { color: @error_color; }
+        .title-1 { 
+          font-size: 2.0em;
+          font-weight: 600;
+        }
+        .card {
+          background: alpha(currentColor, 0.03);
+          border-radius: 8px;
+          padding: 8px 12px;
+        }
+        entry:focus {
+          border-color: @accent_color;
+          box-shadow: 0 0 0 2px alpha(@accent_color, 0.3);
+        }
+      `;
+            cssProvider.load_from_data(defaultCss);
+            const display = Gdk2.Display.get_default();
+            if (display) {
+              Gtk10.StyleContext.add_provider_for_display(
+                display,
+                cssProvider,
+                Gtk10.STYLE_PROVIDER_PRIORITY_APPLICATION
+              );
+              print("Default CSS loaded");
+            }
+          }
+        } catch (e) {
+          print("Could not load CSS:", e);
+        }
+      }
+      showLogin(parentWindow = null) {
+        if (this.isLoginShown) return;
+        this.isLoginShown = true;
+        const target = parentWindow || this.mainWindow;
+        if (!target) {
+          print("No target window for login");
+          return;
+        }
+        const dialog = new LoginDialog(target, this.authService);
+        dialog.connect("close-request", () => {
+          this.isLoginShown = false;
+          if (this.authService.isLoggedIn()) {
+            print("Login successful, proceeding...");
+            GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 100, () => {
+              this.startDiscovery();
+              return false;
+            });
+          } else {
+            print("Login cancelled/failed");
+            GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 500, () => {
+              this.showLogin(this.mainWindow);
+              return false;
+            });
+          }
+          return false;
+        });
+        dialog.present();
+      }
+      startDiscovery() {
+        print("Starting discovery...");
+        const existingDevice = this.pairManager.getDevice();
+        if (existingDevice) {
+          print(`Existing device found: ${existingDevice.ip}`);
+          this.isPair = true;
+          this.startTcpClient(existingDevice);
+          this.showMainUI();
+          return;
+        }
+        this.isPair = false;
+        this.isShowingMainUI = false;
+        this.discoveryService.start();
+        this.showWaitingForDevice();
+      }
+      showWaitingForDevice() {
+        if (!this.mainWindow) {
+          print("Main window is null, cannot show waiting");
+          return;
+        }
+        this.mainWindow.set_content(null);
+        const mainBox = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 24,
+          margin_top: 48,
+          margin_bottom: 48,
+          margin_start: 24,
+          margin_end: 24
+        });
+        const statusPage = new Adw3.StatusPage({
+          title: "Waiting for device...",
+          description: "Make sure your Android device has the SendMe app open and is on the same network.",
+          icon_name: "network-wireless-symbolic"
+        });
+        const spinner = new Gtk10.Spinner({
+          spinning: true,
+          halign: Gtk10.Align.CENTER,
+          margin_top: 24
+        });
+        const buttonBox = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 8,
+          halign: Gtk10.Align.CENTER,
+          margin_top: 16
+        });
+        const retryButton = new Gtk10.Button({
+          label: "Retry Discovery",
+          css_classes: ["pill"]
+        });
+        retryButton.connect("clicked", () => {
+          this.discoveryService.start();
+          print("Discovery retried");
+        });
+        const manualButton = new Gtk10.Button({
+          label: "Manual Entry",
+          css_classes: ["pill"]
+        });
+        manualButton.connect("clicked", () => {
+          this.showManualEntryDialog();
+        });
+        buttonBox.append(retryButton);
+        buttonBox.append(manualButton);
+        mainBox.append(statusPage);
+        mainBox.append(spinner);
+        mainBox.append(buttonBox);
+        this.currentContent = mainBox;
+        this.mainWindow.set_content(mainBox);
+        this.mainWindow.present();
+        if (this.discoveryCallback) {
+          this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+          this.discoveryCallback = null;
+        }
+        this.discoveryCallback = (device) => {
+          if (this.isPair || this.isShowingMainUI) {
+            print("Ignoring duplicate device discovery");
+            return;
+          }
+          print(`Device found: ${device.name} ${device.ip}`);
+          this.isPair = true;
+          this.startTcpClient(device);
+          if (this.discoveryCallback) {
+            this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+            this.discoveryCallback = null;
+          }
+          GLib7.idle_add(GLib7.PRIORITY_DEFAULT, () => {
+            if (this.isShowingMainUI) {
+              return false;
+            }
+            this.showMainUI();
+            return false;
+          });
+        };
+        this.discoveryService.addDiscoveryCallback(this.discoveryCallback);
+      }
+      showManualEntryDialog() {
+        if (!this.mainWindow) return;
+        const dialog = new Gtk10.Dialog({
+          title: "Manual Device Entry",
+          modal: true,
+          resizable: false,
+          default_width: 400,
+          transient_for: this.mainWindow
+        });
+        const content = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 12,
+          margin_top: 16,
+          margin_bottom: 16,
+          margin_start: 16,
+          margin_end: 16
+        });
+        const ipEntry = new Adw3.EntryRow({
+          title: "Device IP Address",
+          text: "Enter IP address (e.g., 192.168.1.100)"
+        });
+        const nameEntry = new Adw3.EntryRow({
+          title: "Device Name (Optional)",
+          text: "Enter a friendly name"
+        });
+        content.append(ipEntry);
+        content.append(nameEntry);
+        const buttonBox = new Gtk10.Box({
+          halign: Gtk10.Align.END,
+          spacing: 8,
+          margin_top: 12
+        });
+        const cancelBtn = new Gtk10.Button({
+          label: "Cancel",
+          css_classes: ["pill"]
+        });
+        cancelBtn.connect("clicked", () => dialog.close());
+        const saveBtn = new Gtk10.Button({
+          label: "Connect",
+          css_classes: ["suggested-action", "pill"]
+        });
+        saveBtn.connect("clicked", () => {
+          const ip = ipEntry.get_text();
+          if (!ip) {
+            print("No IP entered");
+            return;
+          }
+          const device = {
+            id: "manual",
+            name: nameEntry.get_text() || "Android Device",
+            ip,
+            os: "Android",
+            lastSeen: Date.now()
+          };
+          this.pairManager.setDevice(device);
+          dialog.close();
+          this.isPair = true;
+          if (!this.isShowingMainUI) {
+            this.showMainUI();
+          }
+        });
+        buttonBox.append(cancelBtn);
+        buttonBox.append(saveBtn);
+        content.append(buttonBox);
+        dialog.get_content_area().append(content);
+        dialog.show();
+      }
+      showMainUI() {
+        if (!this.mainWindow) {
+          print("Main window is null, cannot show UI");
+          return;
+        }
+        if (this.isShowingMainUI) {
+          print("Main UI already showing, ignoring request");
+          return;
+        }
+        this.isShowingMainUI = true;
+        print("Showing main UI...");
+        this.mainWindow.set_content(null);
+        const device = this.pairManager.getDevice();
+        const deviceName = device?.name || "Unknown";
+        const deviceIp = device?.ip || "";
+        const rootBox = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL
+        });
+        const headerBar = new Adw3.HeaderBar();
+        const titleWidget = new Adw3.WindowTitle({
+          title: `SendMe - ${deviceName}`,
+          subtitle: `Connected to ${deviceIp}`
+        });
+        headerBar.set_title_widget(titleWidget);
+        const statusBox = new Gtk10.Box({
+          orientation: Gtk10.Orientation.HORIZONTAL,
+          spacing: 6
+        });
+        const statusIcon = new Gtk10.Image({
+          icon_name: "network-wireless-symbolic",
+          pixel_size: 16
+        });
+        const statusLabel = new Gtk10.Label({
+          label: "\u25CF Online"
+        });
+        statusLabel.add_css_class("accent");
+        statusBox.append(statusIcon);
+        statusBox.append(statusLabel);
+        headerBar.pack_end(statusBox);
+        const viewStack = new Adw3.ViewStack({
+          vexpand: true,
+          hexpand: true
+        });
+        this.sendPage = new SendPage(this.discoveryService, this.pairManager, this.tcpClient);
+        const sendWidget = this.sendPage.createSendPage();
+        viewStack.add_titled(sendWidget, "send", "Send");
+        const sendPageObj = viewStack.get_page(sendWidget);
+        if (sendPageObj) {
+          sendPageObj.set_icon_name("document-send-symbolic");
+        }
+        const receivePage = new ReceivePage(this.tcpClient).createReceivePage();
+        viewStack.add_titled(receivePage, "receive", "Receive");
+        const receivePageObj = viewStack.get_page(receivePage);
+        if (receivePageObj) {
+          receivePageObj.set_icon_name("network-wireless-symbolic");
+        }
+        const smsPage = new SmsPage(this.pairManager).createSmsPage();
+        viewStack.add_titled(smsPage, "sms", "SMS");
+        const smsPageObj = viewStack.get_page(smsPage);
+        if (smsPageObj) {
+          smsPageObj.set_icon_name("chat-message-new-symbolic");
+        }
+        const phonePage = new PhonePage(this.mainWindow).createPhonePage();
+        viewStack.add_titled(phonePage, "phone", "Phone");
+        const phonePageObj = viewStack.get_page(phonePage);
+        if (phonePageObj) {
+          phonePageObj.set_icon_name("call-start-symbolic");
+        }
+        this.musicPage = new MusicPage(this.tcpClient);
+        const musicWidget = this.musicPage.createMusicPage();
+        viewStack.add_titled(musicWidget, "music", "Music");
+        const cameraPage = new CameraPage().createCameraPage();
+        viewStack.add_titled(cameraPage, "camera", "Camera");
+        const cameraPageObj = viewStack.get_page(cameraPage);
+        if (cameraPageObj) {
+          cameraPageObj.set_icon_name("camera-photo-symbolic");
+        }
+        const settingsPage = new SettingsPage().createSettingsPage(this.mainWindow);
+        viewStack.add_titled(settingsPage, "settings", "Settings");
+        const settingsPageObj = viewStack.get_page(settingsPage);
+        if (settingsPageObj) {
+          settingsPageObj.set_icon_name("preferences-system-symbolic");
+        }
+        viewStack.connect("notify::visible-child-name", () => {
+          const pageName = viewStack.get_visible_child_name();
+          print(`[UI] Active page: ${pageName}`);
+          if (pageName === "music") {
+            print("[Music] Loading music library...");
+          }
+        });
+        const switcher = new Adw3.ViewSwitcherBar({
+          stack: viewStack,
+          reveal: true
+        });
+        rootBox.append(headerBar);
+        rootBox.append(viewStack);
+        rootBox.append(switcher);
+        this.currentContent = rootBox;
+        this.mainWindow.set_content(rootBox);
+        this.mainWindow.present();
+        print("Main UI presented");
+      }
+      onActivate() {
+        print("App activated");
+        this.mainWindow = new Adw3.ApplicationWindow({
+          application: this.app,
+          title: "SendMe",
+          default_width: 480,
+          default_height: 800
+        });
+        if (!this.authService.isLoggedIn()) {
+          print("User not logged in, showing login");
+          this.showLogin(this.mainWindow);
+        } else {
+          print("User logged in, starting discovery");
+          this.startDiscovery();
+        }
+        this.mainWindow.connect("close-request", () => {
+          print("Window closing, cleaning up...");
+          this.cleanup();
+          return false;
+        });
+        this.mainWindow.present();
+      }
+      cleanup() {
+        if (this.sendPage) {
+          this.sendPage.cleanup();
+        }
+        if (this.discoveryService) {
+          this.discoveryService.stop();
+        }
+        this.musicPage?.cleanup();
+      }
+      run(argv) {
+        return this.app.run(argv);
+      }
+      startTcpClient(device) {
+        if (this.tcpClient) {
+          print("TCP client already running");
+          return;
+        }
+        print(`Starting TCP client for ${device.ip}`);
+        this.tcpClient = new TcpClient(device);
+        this.tcpClient.startFileServer();
+        print("TCP file server started");
+      }
+    };
+    var app = new SendMeApp();
+    app.run([]);
+  }
+});
+export default require_main();

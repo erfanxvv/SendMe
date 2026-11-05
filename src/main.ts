@@ -1,0 +1,601 @@
+import Gtk from "gi://Gtk?version=4.0";
+import Adw from "gi://Adw?version=1";
+import Gio from "gi://Gio?version=2.0";
+import GLib from "gi://GLib?version=2.0";
+import Gdk from "gi://Gdk?version=4.0";
+import { PhonePage } from "./Pages/phone-page";
+import { SendPage } from "./Pages/send-page";
+import { SmsPage } from "./Pages/sms-page";
+import { ReceivePage } from "./Pages/receive-page";
+import { MusicPage } from "./Pages/music-page";
+import { SettingsPage } from "./Pages/settings-page";
+import { CameraPage } from "./Pages/camera-page";
+import { AuthService } from "./Core/auth-service";
+import { SettingsStore } from "./Core/settings-store";
+import { ApiClientBase } from "./Services/ApiClientBase";
+import { LoginDialog } from "./Pages/login";
+import { AppUrls } from "./Core/urls";
+import { DiscoveryService } from "./Core/discoveryService";
+import { PairedDevice, PairManager } from "./Core/PairManager";
+import { TcpClient } from "./Core/TcpClient";
+
+Adw.init();
+
+class SendMeApp {
+  private app: Adw.Application;
+  private readonly settingsStore: SettingsStore;
+  private readonly apiClient: ApiClientBase;
+  private readonly authService: AuthService;
+  private mainWindow: Adw.ApplicationWindow | null = null;
+  private musicPage: MusicPage | null = null;
+  private discoveryService: DiscoveryService;
+  private pairManager: PairManager;
+  private sendPage: SendPage | null = null;
+  private isLoginShown: boolean = false;
+  private currentContent: Gtk.Widget | null = null;
+  private isPair = false;
+  private isShowingMainUI = false;
+  private discoveryCallback: ((device: PairedDevice) => void) | null = null;
+  private tcpClient: TcpClient | null = null;
+
+  constructor() {
+    // Initialize PairManager and DiscoveryService
+    this.pairManager = new PairManager();
+    this.discoveryService = new DiscoveryService(this.pairManager);
+
+    this.app = new Adw.Application({
+      application_id: "com.nearby.sendme.app",
+      flags: Gio.ApplicationFlags.FLAGS_NONE,
+    });
+
+    this.settingsStore = new SettingsStore();
+
+    this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+      getAccessToken: () => this.settingsStore.accessToken,
+      getRefreshToken: () => this.settingsStore.refreshToken,
+      setTokens: (access, refresh) =>
+        this.settingsStore.saveTokens(access, refresh),
+      clearTokens: () => this.settingsStore.clearSession(),
+      onUnauthorized: () => {
+        this.showLogin();
+      },
+    });
+
+    this.authService = new AuthService(this.apiClient, this.settingsStore);
+
+    // Load CSS after app is created but before activation
+    this.loadCss();
+
+    this.app.connect("activate", () => this.onActivate());
+  }
+
+  private loadCss(): void {
+    try {
+      const cssProvider = new Gtk.CssProvider();
+
+      // Try to load CSS file
+      const cssFile = Gio.File.new_for_path("style.css");
+
+      // Check if file exists
+      if (cssFile.query_exists(null)) {
+        const [success, cssData] = cssFile.load_contents(null);
+        if (success) {
+          // Convert Uint8Array to string
+          cssProvider.load_from_data(new TextDecoder().decode(cssData), 1);
+
+          // Get the default display
+          const display = Gdk.Display.get_default();
+          if (display) {
+            Gtk.StyleContext.add_provider_for_display(
+              display,
+              cssProvider,
+              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            );
+            print("CSS loaded successfully");
+          }
+        }
+      } else {
+        print("style.css not found, using default styles");
+        // Load default CSS from string
+        const defaultCss = `
+        .warning-box {
+          background: alpha(#ffd700, 0.08);
+          border: 1px solid alpha(#ffd700, 0.2);
+          border-radius: 8px;
+          padding: 8px 12px;
+          margin: 8px 24px;
+        }
+        .warning-icon { color: #ffd700; }
+        .warning-text { 
+          color: #ffd700;
+          font-weight: 500;
+        }
+        .rounded { border-radius: 8px; }
+        .pill { 
+          border-radius: 20px;
+          padding: 4px 16px;
+        }
+        .accent { color: @accent_color; }
+        .dim-label { opacity: 0.7; }
+        .caption { font-size: 0.9em; }
+        .error { color: @error_color; }
+        .title-1 { 
+          font-size: 2.0em;
+          font-weight: 600;
+        }
+        .card {
+          background: alpha(currentColor, 0.03);
+          border-radius: 8px;
+          padding: 8px 12px;
+        }
+        entry:focus {
+          border-color: @accent_color;
+          box-shadow: 0 0 0 2px alpha(@accent_color, 0.3);
+        }
+      `;
+        cssProvider.load_from_data(defaultCss);
+
+        const display = Gdk.Display.get_default();
+        if (display) {
+          Gtk.StyleContext.add_provider_for_display(
+            display,
+            cssProvider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+          );
+          print("Default CSS loaded");
+        }
+      }
+    } catch (e) {
+      print("Could not load CSS:", e);
+    }
+  }
+  private showLogin(parentWindow: Gtk.Window | null = null): void {
+    if (this.isLoginShown) return;
+    this.isLoginShown = true;
+
+    const target = parentWindow || this.mainWindow;
+    if (!target) {
+      print("No target window for login");
+      return;
+    }
+
+    const dialog = new LoginDialog(target, this.authService);
+
+    // Connect to response signal if available
+    dialog.connect("close-request", () => {
+      this.isLoginShown = false;
+      if (this.authService.isLoggedIn()) {
+        print("Login successful, proceeding...");
+        // Small delay to ensure dialog is closed
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+          this.startDiscovery();
+          return false;
+        });
+      } else {
+        print("Login cancelled/failed");
+        // Show login again if not logged in
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+          this.showLogin(this.mainWindow);
+          return false;
+        });
+      }
+      return false;
+    });
+
+    dialog.present();
+  }
+
+  private startDiscovery(): void {
+    print("Starting discovery...");
+
+    // Already paired -> don't start another waiting cycle
+    const existingDevice = this.pairManager.getDevice();
+
+    if (existingDevice) {
+      print(`Existing device found: ${existingDevice.ip}`);
+
+      this.isPair = true;
+      this.startTcpClient(existingDevice);
+      this.showMainUI();
+
+      return;
+    }
+
+    this.isPair = false;
+    this.isShowingMainUI = false;
+
+    this.discoveryService.start();
+    this.showWaitingForDevice();
+  }
+
+  private showWaitingForDevice(): void {
+    if (!this.mainWindow) {
+      print("Main window is null, cannot show waiting");
+      return;
+    }
+
+    // Clear existing content - use set_content(null)
+    this.mainWindow.set_content(null);
+
+    // Create main container
+    const mainBox = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 24,
+      margin_top: 48,
+      margin_bottom: 48,
+      margin_start: 24,
+      margin_end: 24,
+    });
+
+    // Status page
+    const statusPage = new Adw.StatusPage({
+      title: "Waiting for device...",
+      description:
+        "Make sure your Android device has the SendMe app open and is on the same network.",
+      icon_name: "network-wireless-symbolic",
+    });
+
+    // Spinner
+    const spinner = new Gtk.Spinner({
+      spinning: true,
+      halign: Gtk.Align.CENTER,
+      margin_top: 24,
+    });
+
+    // Buttons box
+    const buttonBox = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 8,
+      halign: Gtk.Align.CENTER,
+      margin_top: 16,
+    });
+
+    // Retry button
+    const retryButton = new Gtk.Button({
+      label: "Retry Discovery",
+      css_classes: ["pill"],
+    });
+    retryButton.connect("clicked", () => {
+      this.discoveryService.start();
+      print("Discovery retried");
+    });
+
+    // Manual entry button
+    const manualButton = new Gtk.Button({
+      label: "Manual Entry",
+      css_classes: ["pill"],
+    });
+    manualButton.connect("clicked", () => {
+      this.showManualEntryDialog();
+    });
+
+    buttonBox.append(retryButton);
+    buttonBox.append(manualButton);
+
+    // Add everything to main box
+    mainBox.append(statusPage);
+    mainBox.append(spinner);
+    mainBox.append(buttonBox);
+
+    // Set content
+    this.currentContent = mainBox;
+    this.mainWindow.set_content(mainBox);
+    this.mainWindow.present();
+
+    // Remove previous callback if one exists
+    if (this.discoveryCallback) {
+      this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+
+      this.discoveryCallback = null;
+    }
+
+    this.discoveryCallback = (device: PairedDevice) => {
+      // Ignore duplicate discovery packets
+      if (this.isPair || this.isShowingMainUI) {
+        print("Ignoring duplicate device discovery");
+        return;
+      }
+
+      print(`Device found: ${device.name} ${device.ip}`);
+
+      // IMPORTANT: mark paired BEFORE switching UI
+      this.isPair = true;
+      this.startTcpClient(device);
+      // Remove callback immediately
+      if (this.discoveryCallback) {
+        this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+
+        this.discoveryCallback = null;
+      }
+
+      GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        if (this.isShowingMainUI) {
+          return false;
+        }
+
+        this.showMainUI();
+
+        return false;
+      });
+    };
+
+    this.discoveryService.addDiscoveryCallback(this.discoveryCallback);
+  }
+
+  private showManualEntryDialog(): void {
+    if (!this.mainWindow) return;
+
+    const dialog = new Gtk.Dialog({
+      title: "Manual Device Entry",
+      modal: true,
+      resizable: false,
+      default_width: 400,
+      transient_for: this.mainWindow,
+    });
+
+    const content = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 12,
+      margin_top: 16,
+      margin_bottom: 16,
+      margin_start: 16,
+      margin_end: 16,
+    });
+
+    const ipEntry = new Adw.EntryRow({
+      title: "Device IP Address",
+      text: "Enter IP address (e.g., 192.168.1.100)",
+    });
+
+    const nameEntry = new Adw.EntryRow({
+      title: "Device Name (Optional)",
+      text: "Enter a friendly name",
+    });
+
+    content.append(ipEntry);
+    content.append(nameEntry);
+
+    const buttonBox = new Gtk.Box({
+      halign: Gtk.Align.END,
+      spacing: 8,
+      margin_top: 12,
+    });
+
+    const cancelBtn = new Gtk.Button({
+      label: "Cancel",
+      css_classes: ["pill"],
+    });
+    cancelBtn.connect("clicked", () => dialog.close());
+
+    const saveBtn = new Gtk.Button({
+      label: "Connect",
+      css_classes: ["suggested-action", "pill"],
+    });
+    saveBtn.connect("clicked", () => {
+      const ip = ipEntry.get_text();
+      if (!ip) {
+        print("No IP entered");
+        return;
+      }
+
+      const device = {
+        id: "manual",
+        name: nameEntry.get_text() || "Android Device",
+        ip: ip,
+        os: "Android",
+        lastSeen: Date.now(),
+      };
+
+      this.pairManager.setDevice(device);
+      dialog.close();
+
+      this.isPair = true;
+
+      if (!this.isShowingMainUI) {
+        this.showMainUI();
+      }
+    });
+
+    buttonBox.append(cancelBtn);
+    buttonBox.append(saveBtn);
+    content.append(buttonBox);
+
+    dialog.get_content_area().append(content);
+    dialog.show();
+  }
+
+  private showMainUI(): void {
+    if (!this.mainWindow) {
+      print("Main window is null, cannot show UI");
+      return;
+    }
+
+    if (this.isShowingMainUI) {
+      print("Main UI already showing, ignoring request");
+      return;
+    }
+
+    this.isShowingMainUI = true;
+
+    print("Showing main UI...");
+
+    // Clear existing content - use set_content(null)
+    this.mainWindow.set_content(null);
+
+    const device = this.pairManager.getDevice();
+    const deviceName = device?.name || "Unknown";
+    const deviceIp = device?.ip || "";
+
+    const rootBox = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+    });
+
+    const headerBar = new Adw.HeaderBar();
+    const titleWidget = new Adw.WindowTitle({
+      title: `SendMe - ${deviceName}`,
+      subtitle: `Connected to ${deviceIp}`,
+    });
+    headerBar.set_title_widget(titleWidget);
+
+    // Add device status indicator
+    const statusBox = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 6,
+    });
+    const statusIcon = new Gtk.Image({
+      icon_name: "network-wireless-symbolic",
+      pixel_size: 16,
+    });
+    const statusLabel = new Gtk.Label({
+      label: "● Online",
+    });
+    statusLabel.add_css_class("accent");
+    statusBox.append(statusIcon);
+    statusBox.append(statusLabel);
+    headerBar.pack_end(statusBox);
+
+    const viewStack = new Adw.ViewStack({
+      vexpand: true,
+      hexpand: true,
+    });
+
+    // Create SendPage
+    this.sendPage = new SendPage(this.discoveryService, this.pairManager,this.tcpClient!);
+    const sendWidget = this.sendPage.createSendPage();
+    viewStack.add_titled(sendWidget, "send", "Send");
+    const sendPageObj = viewStack.get_page(sendWidget);
+    if (sendPageObj) {
+      sendPageObj.set_icon_name("document-send-symbolic");
+    }
+
+    const receivePage = new ReceivePage(this.tcpClient!).createReceivePage();
+    viewStack.add_titled(receivePage, "receive", "Receive");
+    const receivePageObj = viewStack.get_page(receivePage);
+    if (receivePageObj) {
+      receivePageObj.set_icon_name("network-wireless-symbolic");
+    }
+
+    const smsPage = new SmsPage(this.pairManager).createSmsPage();
+    viewStack.add_titled(smsPage, "sms", "SMS");
+    const smsPageObj = viewStack.get_page(smsPage);
+    if (smsPageObj) {
+      smsPageObj.set_icon_name("chat-message-new-symbolic");
+    }
+
+    const phonePage = new PhonePage(this.mainWindow).createPhonePage();
+    viewStack.add_titled(phonePage, "phone", "Phone");
+    const phonePageObj = viewStack.get_page(phonePage);
+    if (phonePageObj) {
+      phonePageObj.set_icon_name("call-start-symbolic");
+    }
+
+ this.musicPage = new MusicPage(this.tcpClient!);
+
+const musicWidget = this.musicPage.createMusicPage();
+
+viewStack.add_titled(musicWidget, "music", "Music");
+
+    const cameraPage = new CameraPage().createCameraPage();
+    viewStack.add_titled(cameraPage, "camera", "Camera");
+    const cameraPageObj = viewStack.get_page(cameraPage);
+    if (cameraPageObj) {
+      cameraPageObj.set_icon_name("camera-photo-symbolic");
+    }
+
+    const settingsPage = new SettingsPage().createSettingsPage(this.mainWindow);
+    viewStack.add_titled(settingsPage, "settings", "Settings");
+    const settingsPageObj = viewStack.get_page(settingsPage);
+    if (settingsPageObj) {
+      settingsPageObj.set_icon_name("preferences-system-symbolic");
+    }
+
+   viewStack.connect("notify::visible-child-name", () => {
+  const pageName = viewStack.get_visible_child_name();
+
+  print(`[UI] Active page: ${pageName}`);
+
+  if (pageName === "music") {
+    print("[Music] Loading music library...");
+   
+  }
+});
+
+    const switcher = new Adw.ViewSwitcherBar({
+      stack: viewStack,
+      reveal: true,
+    });
+
+    rootBox.append(headerBar);
+    rootBox.append(viewStack);
+    rootBox.append(switcher);
+
+    this.currentContent = rootBox;
+    this.mainWindow.set_content(rootBox);
+    this.mainWindow.present();
+    print("Main UI presented");
+  }
+
+  private onActivate() {
+    print("App activated");
+
+    this.mainWindow = new Adw.ApplicationWindow({
+      application: this.app,
+      title: "SendMe",
+      default_width: 480,
+      default_height: 800,
+    });
+
+    // Check login status
+    if (!this.authService.isLoggedIn()) {
+      print("User not logged in, showing login");
+      this.showLogin(this.mainWindow);
+    } else {
+      print("User logged in, starting discovery");
+      this.startDiscovery();
+    }
+
+    // Handle window close
+    this.mainWindow.connect("close-request", () => {
+      print("Window closing, cleaning up...");
+      this.cleanup();
+      return false;
+    });
+
+    this.mainWindow.present();
+  }
+
+  private cleanup(): void {
+    if (this.sendPage) {
+      this.sendPage.cleanup();
+    }
+    if (this.discoveryService) {
+      this.discoveryService.stop();
+    }
+    this.musicPage?.cleanup();
+    
+  }
+
+  public run(argv: string[]) {
+    return this.app.run(argv);
+  }
+
+  private startTcpClient(device: PairedDevice): void {
+    // Don't create it twice
+    if (this.tcpClient) {
+      print("TCP client already running");
+      return;
+    }
+
+    print(`Starting TCP client for ${device.ip}`);
+
+    this.tcpClient = new TcpClient(device);
+
+    // Start receiving immediately
+    this.tcpClient.startFileServer();
+
+    print("TCP file server started");
+  }
+}
+
+const app = new SendMeApp();
+app.run([]);
