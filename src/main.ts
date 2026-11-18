@@ -18,6 +18,7 @@ import { AppUrls } from "./Core/urls";
 import { DiscoveryService } from "./Core/discoveryService";
 import { PairedDevice, PairManager } from "./Core/PairManager";
 import { TcpClient } from "./Core/TcpClient";
+import { SetupWizard } from "./Pages/setupWizard";
 
 Adw.init();
 
@@ -460,7 +461,11 @@ class SendMeApp {
     });
 
     // Create SendPage
-    this.sendPage = new SendPage(this.discoveryService, this.pairManager,this.tcpClient!);
+    this.sendPage = new SendPage(
+      this.discoveryService,
+      this.pairManager,
+      this.tcpClient!,
+    );
     const sendWidget = this.sendPage.createSendPage();
     viewStack.add_titled(sendWidget, "send", "Send");
     const sendPageObj = viewStack.get_page(sendWidget);
@@ -489,11 +494,11 @@ class SendMeApp {
       phonePageObj.set_icon_name("call-start-symbolic");
     }
 
- this.musicPage = new MusicPage(this.tcpClient!);
+    this.musicPage = new MusicPage(this.tcpClient!);
 
-const musicWidget = this.musicPage.createMusicPage();
+    const musicWidget = this.musicPage.createMusicPage();
 
-viewStack.add_titled(musicWidget, "music", "Music");
+    viewStack.add_titled(musicWidget, "music", "Music");
 
     const cameraPage = new CameraPage().createCameraPage();
     viewStack.add_titled(cameraPage, "camera", "Camera");
@@ -509,16 +514,15 @@ viewStack.add_titled(musicWidget, "music", "Music");
       settingsPageObj.set_icon_name("preferences-system-symbolic");
     }
 
-   viewStack.connect("notify::visible-child-name", () => {
-  const pageName = viewStack.get_visible_child_name();
+    viewStack.connect("notify::visible-child-name", () => {
+      const pageName = viewStack.get_visible_child_name();
 
-  print(`[UI] Active page: ${pageName}`);
+      print(`[UI] Active page: ${pageName}`);
 
-  if (pageName === "music") {
-    print("[Music] Loading music library...");
-   
-  }
-});
+      if (pageName === "music") {
+        print("[Music] Loading music library...");
+      }
+    });
 
     const switcher = new Adw.ViewSwitcherBar({
       stack: viewStack,
@@ -536,33 +540,34 @@ viewStack.add_titled(musicWidget, "music", "Music");
   }
 
   private onActivate() {
-    print("App activated");
+  
 
-    this.mainWindow = new Adw.ApplicationWindow({
-      application: this.app,
-      title: "SendMe",
-      default_width: 480,
-      default_height: 800,
-    });
+  this.mainWindow = new Adw.ApplicationWindow({
+    application: this.app,
+    title: "SendMe",
+    default_width: 480,
+    default_height: 800,
+  });
 
-    // Check login status
-    if (!this.authService.isLoggedIn()) {
-      print("User not logged in, showing login");
-      this.showLogin(this.mainWindow);
-    } else {
-      print("User logged in, starting discovery");
-      this.startDiscovery();
-    }
+  const settings = new Gio.Settings({
+    schema_id: "com.nearby.sendme.app",
+  });
 
-    // Handle window close
-    this.mainWindow.connect("close-request", () => {
-      print("Window closing, cleaning up...");
-      this.cleanup();
-      return false;
-    });
+  if (!settings.get_boolean("setup-completed")) {
+    const wizard = new SetupWizard(
+      this.mainWindow,
+      () => {
+        settings.set_boolean("setup-completed", true);
+        this.startDiscovery();
+      }
+    );
 
+    wizard.present();
+  } else {
+    this.startDiscovery();
     this.mainWindow.present();
   }
+}
 
   private cleanup(): void {
     if (this.sendPage) {
@@ -572,7 +577,6 @@ viewStack.add_titled(musicWidget, "music", "Music");
       this.discoveryService.stop();
     }
     this.musicPage?.cleanup();
-    
   }
 
   public run(argv: string[]) {

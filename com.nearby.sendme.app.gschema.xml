@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
- <schema id="com.nearby.sendme.app" path="/com/nearby/sendme/app/">
+  <schema id="com.nearby.sendme.app" path="/com/nearby/sendme/app/">
     <key name="remember-login" type="b">
       <default>false</default>
     </key>
-     <key name="login-user" type="b">
+    <key name="login-user" type="b">
       <default>false</default>
     </key>
     <key name="access-token" type="s">
@@ -24,6 +24,9 @@
     </key>
     <key name="last-page" type="s">
       <default>"home"</default>
+    </key>
+    <key name="setup-completed" type="b">
+      <default>false</default>
     </key>
   </schema>
 </schemalist>

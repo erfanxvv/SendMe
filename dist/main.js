@@ -4335,9 +4335,149 @@ var init_discoveryService = __esm({
   }
 });
 
-// src/main.ts
+// src/Pages/setupWizard.ts
 import Gtk10 from "gi://Gtk?version=4.0";
 import Adw3 from "gi://Adw?version=1";
+var SetupWizard;
+var init_setupWizard = __esm({
+  "src/Pages/setupWizard.ts"() {
+    "use strict";
+    SetupWizard = class {
+      window;
+      stack;
+      onComplete;
+      constructor(application, onComplete) {
+        this.onComplete = onComplete;
+        this.window = new Adw3.ApplicationWindow({
+          application,
+          title: "Welcome to SendMe",
+          modal: true,
+          default_width: 560,
+          default_height: 600
+        });
+        this.stack = new Gtk10.Stack({
+          transition_type: Gtk10.StackTransitionType.SLIDE_LEFT_RIGHT,
+          vexpand: true
+        });
+        this.stack.add_named(this.createWelcomePage(), "welcome");
+        this.stack.add_named(this.createFirewallPage(), "firewall");
+        this.stack.add_named(this.createAndroidPage(), "android");
+        this.window.set_content(this.stack);
+      }
+      createWelcomePage() {
+        const box = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 18,
+          halign: Gtk10.Align.CENTER,
+          valign: Gtk10.Align.CENTER,
+          margin_start: 32,
+          margin_end: 32,
+          margin_top: 32,
+          margin_bottom: 32
+        });
+        const icon = Gtk10.Image.new_from_file("assets/SendmeApp.png");
+        icon.set_pixel_size(128);
+        box.append(icon);
+        const title = new Gtk10.Label({
+          label: "Welcome to SendMe"
+        });
+        title.add_css_class("title-1");
+        box.append(title);
+        const description = new Gtk10.Label({
+          label: "Connect your Android phone to your Linux desktop.\n\nTransfer files, send SMS, control your phone, browse music, and more.",
+          wrap: true,
+          justify: Gtk10.Justification.CENTER
+        });
+        box.append(description);
+        const button = new Gtk10.Button({
+          label: "Get Started",
+          css_classes: ["suggested-action"],
+          halign: Gtk10.Align.CENTER
+        });
+        button.connect("clicked", () => {
+          this.stack.set_visible_child_name("firewall");
+        });
+        box.append(button);
+        return box;
+      }
+      createFirewallPage() {
+        const page = new Adw3.StatusPage({
+          title: "Network Setup",
+          description: "SendMe needs network access to communicate with your Android device.",
+          icon_name: "network-wireless-symbolic"
+        });
+        const box = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 12,
+          margin_start: 24,
+          margin_end: 24,
+          margin_bottom: 24
+        });
+        const explanation = new Gtk10.Label({
+          label: "If UFW is enabled, allow these ports:\n\nUDP 45454 \u2014 Device discovery\nTCP 45455 \u2014 File receiving",
+          wrap: true,
+          justify: Gtk10.Justification.CENTER
+        });
+        const commands = new Gtk10.Label({
+          label: "sudo ufw allow 45454/udp\nsudo ufw allow 45455/tcp",
+          selectable: true,
+          wrap: true
+        });
+        commands.add_css_class("monospace");
+        const button = new Gtk10.Button({
+          label: "Get Android App",
+          css_classes: ["suggested-action"]
+        });
+        button.connect("clicked", () => {
+          this.stack.set_visible_child_name("android");
+        });
+        box.append(explanation);
+        box.append(commands);
+        box.append(button);
+        page.set_child(box);
+        return page;
+      }
+      createAndroidPage() {
+        const page = new Adw3.StatusPage({
+          title: "Android app",
+          description: "If you dont have android app you can get here and install on your phone ",
+          icon_name: "phone-symbolic"
+        });
+        const box = new Gtk10.Box({
+          orientation: Gtk10.Orientation.VERTICAL,
+          spacing: 12,
+          margin_start: 24,
+          margin_end: 24,
+          margin_bottom: 24
+        });
+        const androidDownloadbutton = new Gtk10.Button({
+          label: "Download Android App"
+        });
+        const button = new Gtk10.Button({
+          label: "Continue to Discovery",
+          css_classes: ["suggested-action"]
+        });
+        androidDownloadbutton.connect("clicked", () => {
+        });
+        button.connect("clicked", () => {
+          this.window.close();
+          this.onComplete();
+        });
+        box.append(androidDownloadbutton);
+        box.append(button);
+        page.set_child(box);
+        return page;
+      }
+      present() {
+        this.window.present();
+      }
+    };
+  }
+});
+
+// src/main.ts
+import Gtk11 from "gi://Gtk?version=4.0";
+import Adw4 from "gi://Adw?version=1";
 import Gio8 from "gi://Gio?version=2.0";
 import GLib7 from "gi://GLib?version=2.0";
 import Gdk2 from "gi://Gdk?version=4.0";
@@ -4358,7 +4498,8 @@ var require_main = __commonJS({
     init_discoveryService();
     init_PairManager();
     init_TcpClient();
-    Adw3.init();
+    init_setupWizard();
+    Adw4.init();
     var SendMeApp = class {
       app;
       settingsStore;
@@ -4378,7 +4519,7 @@ var require_main = __commonJS({
       constructor() {
         this.pairManager = new PairManager();
         this.discoveryService = new DiscoveryService(this.pairManager);
-        this.app = new Adw3.Application({
+        this.app = new Adw4.Application({
           application_id: "com.nearby.sendme.app",
           flags: Gio8.ApplicationFlags.FLAGS_NONE
         });
@@ -4398,7 +4539,7 @@ var require_main = __commonJS({
       }
       loadCss() {
         try {
-          const cssProvider = new Gtk10.CssProvider();
+          const cssProvider = new Gtk11.CssProvider();
           const cssFile = Gio8.File.new_for_path("style.css");
           if (cssFile.query_exists(null)) {
             const [success, cssData] = cssFile.load_contents(null);
@@ -4406,10 +4547,10 @@ var require_main = __commonJS({
               cssProvider.load_from_data(new TextDecoder().decode(cssData), 1);
               const display = Gdk2.Display.get_default();
               if (display) {
-                Gtk10.StyleContext.add_provider_for_display(
+                Gtk11.StyleContext.add_provider_for_display(
                   display,
                   cssProvider,
-                  Gtk10.STYLE_PROVIDER_PRIORITY_APPLICATION
+                  Gtk11.STYLE_PROVIDER_PRIORITY_APPLICATION
                 );
                 print("CSS loaded successfully");
               }
@@ -4455,10 +4596,10 @@ var require_main = __commonJS({
             cssProvider.load_from_data(defaultCss);
             const display = Gdk2.Display.get_default();
             if (display) {
-              Gtk10.StyleContext.add_provider_for_display(
+              Gtk11.StyleContext.add_provider_for_display(
                 display,
                 cssProvider,
-                Gtk10.STYLE_PROVIDER_PRIORITY_APPLICATION
+                Gtk11.STYLE_PROVIDER_PRIORITY_APPLICATION
               );
               print("Default CSS loaded");
             }
@@ -4516,31 +4657,31 @@ var require_main = __commonJS({
           return;
         }
         this.mainWindow.set_content(null);
-        const mainBox = new Gtk10.Box({
-          orientation: Gtk10.Orientation.VERTICAL,
+        const mainBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
           spacing: 24,
           margin_top: 48,
           margin_bottom: 48,
           margin_start: 24,
           margin_end: 24
         });
-        const statusPage = new Adw3.StatusPage({
+        const statusPage = new Adw4.StatusPage({
           title: "Waiting for device...",
           description: "Make sure your Android device has the SendMe app open and is on the same network.",
           icon_name: "network-wireless-symbolic"
         });
-        const spinner = new Gtk10.Spinner({
+        const spinner = new Gtk11.Spinner({
           spinning: true,
-          halign: Gtk10.Align.CENTER,
+          halign: Gtk11.Align.CENTER,
           margin_top: 24
         });
-        const buttonBox = new Gtk10.Box({
-          orientation: Gtk10.Orientation.VERTICAL,
+        const buttonBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
           spacing: 8,
-          halign: Gtk10.Align.CENTER,
+          halign: Gtk11.Align.CENTER,
           margin_top: 16
         });
-        const retryButton = new Gtk10.Button({
+        const retryButton = new Gtk11.Button({
           label: "Retry Discovery",
           css_classes: ["pill"]
         });
@@ -4548,7 +4689,7 @@ var require_main = __commonJS({
           this.discoveryService.start();
           print("Discovery retried");
         });
-        const manualButton = new Gtk10.Button({
+        const manualButton = new Gtk11.Button({
           label: "Manual Entry",
           css_classes: ["pill"]
         });
@@ -4591,42 +4732,42 @@ var require_main = __commonJS({
       }
       showManualEntryDialog() {
         if (!this.mainWindow) return;
-        const dialog = new Gtk10.Dialog({
+        const dialog = new Gtk11.Dialog({
           title: "Manual Device Entry",
           modal: true,
           resizable: false,
           default_width: 400,
           transient_for: this.mainWindow
         });
-        const content = new Gtk10.Box({
-          orientation: Gtk10.Orientation.VERTICAL,
+        const content = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
           spacing: 12,
           margin_top: 16,
           margin_bottom: 16,
           margin_start: 16,
           margin_end: 16
         });
-        const ipEntry = new Adw3.EntryRow({
+        const ipEntry = new Adw4.EntryRow({
           title: "Device IP Address",
           text: "Enter IP address (e.g., 192.168.1.100)"
         });
-        const nameEntry = new Adw3.EntryRow({
+        const nameEntry = new Adw4.EntryRow({
           title: "Device Name (Optional)",
           text: "Enter a friendly name"
         });
         content.append(ipEntry);
         content.append(nameEntry);
-        const buttonBox = new Gtk10.Box({
-          halign: Gtk10.Align.END,
+        const buttonBox = new Gtk11.Box({
+          halign: Gtk11.Align.END,
           spacing: 8,
           margin_top: 12
         });
-        const cancelBtn = new Gtk10.Button({
+        const cancelBtn = new Gtk11.Button({
           label: "Cancel",
           css_classes: ["pill"]
         });
         cancelBtn.connect("clicked", () => dialog.close());
-        const saveBtn = new Gtk10.Button({
+        const saveBtn = new Gtk11.Button({
           label: "Connect",
           css_classes: ["suggested-action", "pill"]
         });
@@ -4671,35 +4812,39 @@ var require_main = __commonJS({
         const device = this.pairManager.getDevice();
         const deviceName = device?.name || "Unknown";
         const deviceIp = device?.ip || "";
-        const rootBox = new Gtk10.Box({
-          orientation: Gtk10.Orientation.VERTICAL
+        const rootBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL
         });
-        const headerBar = new Adw3.HeaderBar();
-        const titleWidget = new Adw3.WindowTitle({
+        const headerBar = new Adw4.HeaderBar();
+        const titleWidget = new Adw4.WindowTitle({
           title: `SendMe - ${deviceName}`,
           subtitle: `Connected to ${deviceIp}`
         });
         headerBar.set_title_widget(titleWidget);
-        const statusBox = new Gtk10.Box({
-          orientation: Gtk10.Orientation.HORIZONTAL,
+        const statusBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.HORIZONTAL,
           spacing: 6
         });
-        const statusIcon = new Gtk10.Image({
+        const statusIcon = new Gtk11.Image({
           icon_name: "network-wireless-symbolic",
           pixel_size: 16
         });
-        const statusLabel = new Gtk10.Label({
+        const statusLabel = new Gtk11.Label({
           label: "\u25CF Online"
         });
         statusLabel.add_css_class("accent");
         statusBox.append(statusIcon);
         statusBox.append(statusLabel);
         headerBar.pack_end(statusBox);
-        const viewStack = new Adw3.ViewStack({
+        const viewStack = new Adw4.ViewStack({
           vexpand: true,
           hexpand: true
         });
-        this.sendPage = new SendPage(this.discoveryService, this.pairManager, this.tcpClient);
+        this.sendPage = new SendPage(
+          this.discoveryService,
+          this.pairManager,
+          this.tcpClient
+        );
         const sendWidget = this.sendPage.createSendPage();
         viewStack.add_titled(sendWidget, "send", "Send");
         const sendPageObj = viewStack.get_page(sendWidget);
@@ -4746,7 +4891,7 @@ var require_main = __commonJS({
             print("[Music] Loading music library...");
           }
         });
-        const switcher = new Adw3.ViewSwitcherBar({
+        const switcher = new Adw4.ViewSwitcherBar({
           stack: viewStack,
           reveal: true
         });
@@ -4760,25 +4905,25 @@ var require_main = __commonJS({
       }
       onActivate() {
         print("App activated");
-        this.mainWindow = new Adw3.ApplicationWindow({
+        this.mainWindow = new Adw4.ApplicationWindow({
           application: this.app,
           title: "SendMe",
           default_width: 480,
           default_height: 800
         });
-        if (!this.authService.isLoggedIn()) {
-          print("User not logged in, showing login");
-          this.showLogin(this.mainWindow);
-        } else {
-          print("User logged in, starting discovery");
-          this.startDiscovery();
-        }
-        this.mainWindow.connect("close-request", () => {
-          print("Window closing, cleaning up...");
-          this.cleanup();
-          return false;
+        this.startDiscovery();
+        const settings = new Gio8.Settings({
+          schema_id: "com.nearby.sendme.app"
         });
         this.mainWindow.present();
+        if (!settings.get_boolean("setup-completed")) {
+          const wizard = new SetupWizard(this.app, () => {
+            this.startDiscovery();
+          });
+          wizard.present();
+        } else {
+          this.startDiscovery();
+        }
       }
       cleanup() {
         if (this.sendPage) {
