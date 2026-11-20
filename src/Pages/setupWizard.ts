@@ -6,29 +6,33 @@ export class SetupWizard {
   private stack: Gtk.Stack;
   private onComplete: () => void;
 
-  constructor(application: Adw.Application, onComplete: () => void) {
-    this.onComplete = onComplete;
+  constructor(
+  parent: Adw.ApplicationWindow,
+  onComplete: () => void
+) {
+  this.onComplete = onComplete;
 
-    this.window = new Adw.ApplicationWindow({
-      application,
-      title: "Welcome to SendMe",
-      modal: true,
-      
-      default_width: 560,
-      default_height: 600,
-    });
+  this.window = new Adw.ApplicationWindow({
+    application: parent.get_application() as Adw.Application,
+    transient_for: parent,
+    modal: true,
+    title: "Welcome to SendMe",
+    default_width: 560,
+    default_height: 600,
+    resizable: false,
+  });
 
-    this.stack = new Gtk.Stack({
-      transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
-      vexpand: true,
-    });
+  this.stack = new Gtk.Stack({
+    transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+    vexpand: true,
+  });
 
-    this.stack.add_named(this.createWelcomePage(), "welcome");
-    this.stack.add_named(this.createFirewallPage(), "firewall");
-    this.stack.add_named(this.createAndroidPage(), "android");
+  this.stack.add_named(this.createWelcomePage(), "welcome");
+  this.stack.add_named(this.createFirewallPage(), "firewall");
+  this.stack.add_named(this.createAndroidPage(), "android");
 
-    this.window.set_content(this.stack);
-  }
+  this.window.set_content(this.stack);
+}
 
   private createWelcomePage(): Gtk.Widget {
     const box = new Gtk.Box({

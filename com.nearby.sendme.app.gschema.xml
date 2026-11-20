@@ -28,5 +28,10 @@
     <key name="setup-completed" type="b">
       <default>false</default>
     </key>
+    <key name="paired-devices" type="s">
+      <default>'[]'</default>
+      <summary>Previously paired devices</summary>
+    </key>
+
   </schema>
 </schemalist>

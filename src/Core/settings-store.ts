@@ -17,13 +17,12 @@ export class SettingsStore {
     this.settings = new Gio.Settings({ schema_id: "com.nearby.sendme.app" });
   }
 
-
-  get loginUser () : boolean {
-      return this.settings.get_boolean("login-user");
+  get loginUser(): boolean {
+    return this.settings.get_boolean("login-user");
   }
 
-  set loginUser (value : boolean)  {
-      this.settings.set_boolean("login-user",value);
+  set loginUser(value: boolean) {
+    this.settings.set_boolean("login-user", value);
   }
 
   get rememberLogin(): boolean {
@@ -81,8 +80,8 @@ export class SettingsStore {
   set lastPage(value: string) {
     this.settings.set_string("last-page", value);
   }
-  isLoginWithOutTokens () : boolean {
-    return this.username != '';
+  isLoginWithOutTokens(): boolean {
+    return this.username != "";
   }
 
   isLoggedIn(): boolean {
@@ -111,5 +110,33 @@ export class SettingsStore {
       downloadDir: this.downloadDir,
       lastPage: this.lastPage,
     };
+  }
+
+  getPairedDevice() {
+    if (!this.settings.get_boolean("device-paired")) {
+      return null;
+    }
+
+    return {
+      id: this.settings.get_string("paired-device-id"),
+      name: this.settings.get_string("paired-device-name"),
+      ip: this.settings.get_string("paired-device-ip"),
+      os: "Android",
+      lastSeen: Date.now(),
+    };
+  }
+
+  clearPair(): void {
+    this.settings.set_string("paired-device-id", "");
+    this.settings.set_string("paired-device-name", "");
+    this.settings.set_string("paired-device-ip", "");
+    this.settings.set_boolean("device-paired", false);
+  }
+  get pairedDevices(): string {
+    return this.settings.get_string("paired-devices");
+  }
+
+  set pairedDevices(value: string) {
+    this.settings.set_string("paired-devices", value);
   }
 }

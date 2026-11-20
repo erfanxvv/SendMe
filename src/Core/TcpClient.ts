@@ -1,9 +1,9 @@
 import Gio from "@girs/gio-2.0";
 import Notify from "@girs/notify-0.7";
 import GLib from "@girs/glib-2.0";
+import Gtk10 from "gi://Gtk?version=4.0";
 import { FileManager } from "./FileManager";
-
-
+import { assetPath } from "./paths";
 
 export interface MusicSong {
   id: number;
@@ -22,8 +22,17 @@ export interface MusicFile {
   size: number;
 }
 
-
-
+export interface TransferProgress {
+  fileName: string;
+  fileIndex: number;
+  fileCount: number;
+  fileSent: number;
+  fileSize: number;
+  totalSent: number;
+  totalSize: number;
+  percent: number;
+  speed: number;
+}
 
 export interface SmsMessage {
   id: number;
@@ -49,14 +58,12 @@ export interface ReceivedFile {
 
 export type FileReceivedCallback = (file: ReceivedFile) => void;
 export type TransferErrorCallback = (error: Error) => void;
-
+export type TransferProgressCallback = (progress: TransferProgress) => void;
 export class TcpClient {
-
-  
   private static readonly COMMAND_PORT = 45456;
   private static readonly FILE_PORT = 45455;
   private static readonly BUFFER_SIZE = 64 * 1024;
-
+  private transferProgressCallbacks: TransferProgressCallback[] = [];
   private static notifyInitialized = false;
 
   private fileService: Gio.SocketService | null = null;
@@ -110,6 +117,23 @@ export class TcpClient {
         this.fileReceivedCallbacks.splice(index, 1);
       }
     };
+  }
+
+  public onTransferProgress(callback: TransferProgressCallback): () => void {
+    this.transferProgressCallbacks.push(callback);
+
+    return () => {
+      const index = this.transferProgressCallbacks.indexOf(callback);
+      if (index >= 0) {
+        this.transferProgressCallbacks.splice(index, 1);
+      }
+    };
+  }
+
+  private emitTransferProgress(progress: TransferProgress): void {
+    for (const callback of [...this.transferProgressCallbacks]) {
+      callback(progress);
+    }
   }
 
   public onTransferError(callback: TransferErrorCallback): () => void {
@@ -166,7 +190,7 @@ export class TcpClient {
 
           // Do not put receive logic in the UI.
           // TcpClient handles everything.
-          this.handleIncomingConnection(connection);
+          void this.handleIncomingConnection(connection);
 
           return true;
         },
@@ -207,38 +231,82 @@ export class TcpClient {
   // INCOMING TRANSFER
   // ============================================================
 
-  private handleIncomingConnection(connection: Gio.SocketConnection): void {
+  private async handleIncomingConnection(
+    connection: Gio.SocketConnection,
+  ): Promise<void> {
     try {
       const input = connection.get_input_stream();
 
-      const fileCount = this.readInt(input);
+      const fileCount = await this.readIntAsync(input);
 
       if (fileCount < 0 || fileCount > 10000) {
-        throw new Error(`Invalid file count received: ${fileCount}`);
+        throw new Error(`Invalid file count: ${fileCount}`);
       }
 
-      console.log(`Incoming transfer contains ${fileCount} file(s)`);
+      console.log(`Receiving ${fileCount} files`);
 
       for (let i = 0; i < fileCount; i++) {
-        const name = this.readString(input);
-        const mime = this.readString(input);
-        const size = this.readLong(input);
+        const name = await this.readStringAsync(input);
+        const mime = await this.readStringAsync(input);
+        const size = await this.readLongAsync(input);
 
         if (size < 0) {
-          throw new Error(`Invalid file size for "${name}"`);
+          throw new Error(`Invalid file size: ${name}`);
         }
 
-        
+        const safeName = this.sanitizeFileName(name);
+        const startTime = GLib.get_monotonic_time();
 
-        const receivedFile = this.saveReceivedFile(name, mime, input, size);
+        // Show progress immediately, even before data arrives.
+        this.emitTransferProgress({
+          fileName: safeName,
+          fileIndex: i + 1,
+          fileCount,
+          fileSent: 0,
+          fileSize: size,
+          totalSent: 0,
+          totalSize: size,
+          percent: size === 0 ? 100 : 0,
+          speed: 0,
+        });
 
-        console.log(`Received successfully: ${receivedFile.path}`);
+        const filePath = await this.receiveFileWithProgress(
+          safeName,
+          mime,
+          input,
+          size,
+          (received) => {
+            const elapsed = Math.max(
+              0.001,
+              (GLib.get_monotonic_time() - startTime) / 1_000_000,
+            );
 
-        // Notify UI listeners.
+            this.emitTransferProgress({
+              fileName: safeName,
+              fileIndex: i + 1,
+              fileCount,
+              fileSent: received,
+              fileSize: size,
+              totalSent: received,
+              totalSize: size,
+              percent: size > 0 ? (received / size) * 100 : 100,
+              speed: received / elapsed,
+            });
+          },
+        );
+
+        const receivedFile: ReceivedFile = {
+          name: safeName,
+          path: filePath,
+          mime,
+          size,
+          receivedAt: Date.now(),
+        };
+
         this.emitFileReceived(receivedFile);
-
-        // Desktop notification.
         this.showFileReceivedNotification(receivedFile);
+
+        console.log(`Received successfully: ${filePath}`);
       }
 
       console.log("Incoming transfer finished");
@@ -247,13 +315,74 @@ export class TcpClient {
         error instanceof Error ? error : new Error(String(error));
 
       console.error("Error receiving files:", normalizedError);
-
       this.emitTransferError(normalizedError);
     } finally {
       try {
         connection.close(null);
       } catch (error) {
-        console.warn("Error closing incoming connection:", error);
+        console.warn("Error closing connection:", error);
+      }
+    }
+  }
+
+  private async receiveFileWithProgress(
+    name: string,
+    mime: string,
+    input: Gio.InputStream,
+    size: number,
+    onProgress: (received: number) => void,
+  ): Promise<string> {
+    // Reuse FileManager's folder logic without modifying it.
+    const root = this.fileManager["root"] as string;
+    const folder = this.fileManager["folderForMime"](mime) as string;
+
+    const path = this.getUniqueFilePath(`${root}/${folder}`, name);
+    const file = Gio.File.new_for_path(path);
+    const output = file.replace(null, false, Gio.FileCreateFlags.NONE, null);
+
+    let received = 0;
+    let completed = false;
+    let lastEmit = 0;
+
+    try {
+      while (received < size) {
+        const chunkSize = Math.min(64 * 1024, size - received);
+
+        // Async network read (copies the bytes; lets the UI repaint).
+        const bytes = await this.readBytesAsync(input, chunkSize);
+
+        if (bytes.length === 0) {
+          throw new Error(`Incomplete file: ${name} (${received}/${size})`);
+        }
+
+        // Sync disk write (this is what keeps the file intact).
+        output.write_all(bytes, null);
+
+        received += bytes.length;
+
+        // Throttle UI updates to ~10 per second.
+        const now = GLib.get_monotonic_time();
+        if (now - lastEmit > 100_000 || received === size) {
+          lastEmit = now;
+          onProgress(received);
+        }
+      }
+
+      completed = true;
+      return path;
+    } finally {
+      try {
+        output.close(null);
+      } catch (error) {
+        console.warn("Failed to close output:", error);
+      }
+
+      if (!completed) {
+        try {
+          file.delete(null);
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -344,7 +473,8 @@ export class TcpClient {
     try {
       const notification = new Notify.Notification({
         summary: "File Received",
-        body: `${file.name}\n` + `${GLib.format_size(file.size)}`,
+        body: `${file.name}\n${GLib.format_size(file.size)}`,
+        icon_name: assetPath("SendmeApp.png"),
       });
 
       notification.add_action(
@@ -372,21 +502,57 @@ export class TcpClient {
   // SEND FILES
   // ============================================================
 
-  public async sendFiles(files: Gio.File[]): Promise<void> {
+  public async sendFiles(
+    files: Gio.File[],
+    onProgress?: (progress: TransferProgress) => void,
+  ): Promise<void> {
     if (!this.device) {
       throw new Error("No device set. Call setDevice() first.");
     }
 
-    if (files.length === 0) {
-      return;
-    }
+    if (files.length === 0) return;
 
     let connection: Gio.SocketConnection | null = null;
 
     try {
-      const client = new Gio.SocketClient();
+      // Read metadata before opening the connection.
+      const fileMetadata = files.map((file) => {
+        const info = file.query_info(
+          "standard::size,standard::content-type,standard::type",
+          Gio.FileQueryInfoFlags.NONE,
+          null,
+        );
 
-      console.log(`CONNECTING TO ${this.device.ip}:${TcpClient.FILE_PORT}`);
+        if (info.get_file_type() !== Gio.FileType.REGULAR) {
+          throw new Error(
+            `${file.get_basename() ?? "Unknown"} is not a regular file`,
+          );
+        }
+
+        const size = info.get_size();
+
+        if (!Number.isSafeInteger(size) || size < 0) {
+          throw new Error(`Invalid file size: ${file.get_basename()}`);
+        }
+
+        return {
+          file,
+          name: file.get_basename() ?? "unknown",
+          mime: info.get_content_type() ?? "application/octet-stream",
+          size,
+        };
+      });
+
+      const totalSize = fileMetadata.reduce(
+        (total, item) => total + item.size,
+        0,
+      );
+
+      if (!Number.isSafeInteger(totalSize)) {
+        throw new Error("Total transfer size is too large");
+      }
+
+      const client = new Gio.SocketClient();
 
       connection = await this.connectToHost(
         client,
@@ -394,120 +560,99 @@ export class TcpClient {
         TcpClient.FILE_PORT,
       );
 
-      console.log(`CONNECTED TO ${this.device.ip}:${TcpClient.FILE_PORT}`);
-
       const output = connection.get_output_stream();
 
-      console.log(`WRITING FILE COUNT: ${files.length}`);
+      await this.writeIntAsync(output, files.length);
 
-      // Number of files
-      this.writeInt(output, files.length);
+      let totalSent = 0;
+      const startTime = GLib.get_monotonic_time();
 
-      console.log(`FILE COUNT WRITTEN`);
+      for (let index = 0; index < fileMetadata.length; index++) {
+        const item = fileMetadata[index];
 
-      for (const file of files) {
-        const info = file.query_info(
-          "standard::size,standard::content-type",
-          Gio.FileQueryInfoFlags.NONE,
-          null,
-        );
+        await this.writeStringAsync(output, item.name);
+        await this.writeStringAsync(output, item.mime);
+        await this.writeLongAsync(output, item.size);
 
-        const name = file.get_basename() ?? "unknown";
-        const mime = info.get_content_type() ?? "application/octet-stream";
+        const input = await this.readFileAsync(item.file);
 
-        const size = info.get_size();
-
-        console.log(`Sending ${name} (${GLib.format_size(size)})`);
-
-        // -------------------------
-        // Metadata
-        // -------------------------
-
-        console.log(`WRITING NAME: ${name}`);
-
-        this.writeString(output, name);
-
-        console.log(`WRITING MIME: ${mime}`);
-
-        this.writeString(output, mime);
-
-        console.log(`WRITING SIZE: ${size}`);
-
-        this.writeLong(output, size);
-
-        console.log(`METADATA WRITTEN`);
-
-        // -------------------------
-        // File content
-        // -------------------------
-
-        console.log(`OPENING FILE: ${name}`);
-
-        const input = file.read(null);
-
-        console.log(`FILE OPENED: ${name}`);
+        let fileSent = 0;
 
         try {
-          let remaining = size;
-          let sent = 0;
-
-          while (remaining > 0) {
-            const chunkSize = Math.min(TcpClient.BUFFER_SIZE, remaining);
-
-            console.log(
-              `READING ${chunkSize} BYTES | sent=${sent} remaining=${remaining}`,
+          while (fileSent < item.size) {
+            const chunkSize = Math.min(
+              TcpClient.BUFFER_SIZE,
+              item.size - fileSent,
             );
 
-            const bytes = input.read_bytes(chunkSize, null);
+            const bytes = await this.readBytesAsync(input, chunkSize);
 
-            console.log(`READ RETURNED`);
-
-            const data = bytes.get_data();
-
-            console.log(`DATA LENGTH: ${data ? data.length : "null"}`);
-
-            if (!data || data.length === 0) {
-              throw new Error(`Unexpected end of file while reading "${name}"`);
+            if (bytes.length === 0) {
+              throw new Error(
+                `File ended unexpectedly: ${item.name} ` +
+                  `(${fileSent}/${item.size} bytes)`,
+              );
             }
 
-            console.log(`WRITING ${data.length} BYTES`);
+            await this.writeAllAsync(output, bytes);
 
-            output.write_all(data, null);
+            fileSent += bytes.length;
+            totalSent += bytes.length;
 
-            console.log(`WRITE RETURNED`);
+            const elapsed = Math.max(
+              0.001,
+              (GLib.get_monotonic_time() - startTime) / 1_000_000,
+            );
 
-            sent += data.length;
-            remaining -= data.length;
+            const speed = totalSent / elapsed;
 
-            console.log(`PROGRESS: ${sent}/${size}`);
+            onProgress?.({
+              fileName: item.name,
+              fileIndex: index + 1,
+              fileCount: fileMetadata.length,
+              fileSent,
+              fileSize: item.size,
+              totalSent,
+              totalSize,
+              percent: totalSize > 0 ? (totalSent / totalSize) * 100 : 100,
+              speed,
+            });
           }
         } finally {
-          console.log(`CLOSING INPUT: ${name}`);
-
           input.close(null);
-
-          console.log(`INPUT CLOSED: ${name}`);
         }
 
-        console.log(`Finished sending ${name}`);
+        if (fileSent !== item.size) {
+          throw new Error(
+            `File size mismatch: ${item.name} ` + `(${fileSent}/${item.size})`,
+          );
+        }
       }
+
+      // Final progress event.
+      onProgress?.({
+        fileName: fileMetadata[fileMetadata.length - 1].name,
+        fileIndex: files.length,
+        fileCount: files.length,
+        fileSent: fileMetadata[fileMetadata.length - 1].size,
+        fileSize: fileMetadata[fileMetadata.length - 1].size,
+        totalSent,
+        totalSize,
+        percent: 100,
+        speed:
+          totalSent /
+          Math.max(0.001, (GLib.get_monotonic_time() - startTime) / 1_000_000),
+      });
 
       console.log("All files sent successfully");
     } catch (error) {
       console.error("Failed to send files:", error);
-
       throw error;
     } finally {
-      if (connection) {
-        try {
-          console.log("CLOSING TCP CONNECTION");
-
-          connection.close(null);
-
-          console.log("TCP CONNECTION CLOSED");
-        } catch (error) {
-          console.warn("Error closing send connection:", error);
-        }
+      try {
+        connection?.close(null);
+      } catch (error) {
+        console.warn("Error closing send connection:", error);
       }
     }
   }
@@ -517,17 +662,11 @@ export class TcpClient {
   // ============================================================
 
   public async getSmsList(): Promise<SmsMessage[]> {
- 
-
     if (!this.device) {
       throw new Error("No device set. Call setDevice() first.");
     }
 
- 
-
     const response = await this.sendCommand("GET_SMS");
-
-   
 
     const json = JSON.parse(response);
 
@@ -538,151 +677,138 @@ export class TcpClient {
     return json.messages as SmsMessage[];
   }
 
- public async sendCommand(command: string): Promise<string> {
-  if (!this.device) {
-    throw new Error("No device set. Call setDevice() first.");
-  }
-
-  let connection: Gio.SocketConnection | null = null;
-
-  try {
-    const client = new Gio.SocketClient();
-
-    connection = client.connect_to_host(
-      this.device.ip,
-      TcpClient.COMMAND_PORT,
-      null
-    );
-
-    const input = connection.get_input_stream();
-    const output = connection.get_output_stream();
-
-    this.writeBytes(
-      output,
-      new TextEncoder().encode(command + "\n")
-    );
-
-    let response = "";
-
-    while (true) {
-      const line = this.readLine(input);
-
-      if (line === "") break;
-
-      response += line;
+  public async sendCommand(command: string): Promise<string> {
+    if (!this.device) {
+      throw new Error("No device set. Call setDevice() first.");
     }
 
-    return response;
-  } finally {
+    let connection: Gio.SocketConnection | null = null;
+
     try {
-      connection?.close(null);
-    } catch {
-      // Ignore close errors.
+      const client = new Gio.SocketClient();
+
+      connection = client.connect_to_host(
+        this.device.ip,
+        TcpClient.COMMAND_PORT,
+        null,
+      );
+
+      const input = connection.get_input_stream();
+      const output = connection.get_output_stream();
+
+      this.writeBytes(output, new TextEncoder().encode(command + "\n"));
+
+      let response = "";
+
+      while (true) {
+        const line = this.readLine(input);
+
+        if (line === "") break;
+
+        response += line;
+      }
+
+      return response;
+    } finally {
+      try {
+        connection?.close(null);
+      } catch {
+        // Ignore close errors.
+      }
     }
   }
-}
 
   // ============================================================
   // CONNECTION
   // ============================================================
 
   private connectToHost(
-  client: Gio.SocketClient,
-  ip: string,
-  port: number,
-): Promise<Gio.SocketConnection> {
-  return new Promise((resolve, reject) => {
-    client.connect_to_host_async(
-      ip,
-      port,
-      null,
-      (source: Gio.SocketClient, result: Gio.AsyncResult) => {
-        try {
-          resolve(source.connect_to_host_finish(result));
-        } catch (error) {
-          reject(
-            new Error(`Connection failed (${ip}:${port}): ${error}`)
-          );
-        }
+    client: Gio.SocketClient,
+    ip: string,
+    port: number,
+  ): Promise<Gio.SocketConnection> {
+    return new Promise((resolve, reject) => {
+      client.connect_to_host_async(
+        ip,
+        port,
+        null,
+        (source: Gio.SocketClient, result: Gio.AsyncResult) => {
+          try {
+            resolve(source.connect_to_host_finish(result));
+          } catch (error) {
+            reject(new Error(`Connection failed (${ip}:${port}): ${error}`));
+          }
+        },
+      );
+    });
+  }
+
+  private async readLineAsync(input: Gio.InputStream): Promise<string> {
+    const result: number[] = [];
+
+    while (result.length < 1024 * 1024) {
+      const bytes = await this.readBytesAsync(input, 1);
+
+      if (bytes.length === 0 || bytes[0] === 10) {
+        break;
       }
-    );
-  });
-}
 
-private async readLineAsync(
-  input: Gio.InputStream
-): Promise<string> {
-  const result: number[] = [];
-
-  while (result.length < 1024 * 1024) {
-    const bytes = await this.readBytesAsync(input, 1);
-
-    if (bytes.length === 0 || bytes[0] === 10) {
-      break;
+      result.push(bytes[0]);
     }
 
-    result.push(bytes[0]);
+    if (result.length >= 1024 * 1024) {
+      throw new Error("Response header is too large");
+    }
+
+    return new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "");
   }
 
-  if (result.length >= 1024 * 1024) {
-    throw new Error("Response header is too large");
+  private readBytesAsync(
+    input: Gio.InputStream,
+    size: number,
+  ): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
+      input.read_bytes_async(
+        size,
+        GLib.PRIORITY_DEFAULT,
+        null,
+        (source: Gio.InputStream, result: Gio.AsyncResult) => {
+          try {
+            const bytes = source.read_bytes_finish(result);
+            // copy out of GLib.Bytes memory
+            resolve(new Uint8Array(bytes.toArray()));
+          } catch (error) {
+            reject(error);
+          }
+        },
+      );
+    });
   }
 
-  return new TextDecoder().decode(
-    new Uint8Array(result)
-  ).replace(/\r$/, "");
-}
+  private writeBytes(output: Gio.OutputStream, data: Uint8Array): void {
+    output.write_all(data, null);
+  }
 
-
-private readBytesAsync(
-  input: Gio.InputStream,
-  size: number
-): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    input.read_bytes_async(
-      size,
-      GLib.PRIORITY_DEFAULT,
-      null,
-      (source: Gio.InputStream, result: Gio.AsyncResult) => {
-        try {
-          const bytes = source.read_bytes_finish(result);
-          resolve(bytes.get_data());
-        } catch (error) {
-          reject(error);
-        }
-      }
-    );
-  });
-}
-
-
-private writeBytes(
-  output: Gio.OutputStream,
-  data: Uint8Array
-): void {
-  output.write_all(data, null);
-}
-
-private writeBytesAsync(
-  output: Gio.OutputStream,
-  data: Uint8Array
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    output.write_all_async(
-      data,
-      GLib.PRIORITY_DEFAULT,
-      null,
-      (source: Gio.OutputStream, result: Gio.AsyncResult) => {
-        try {
-          source.write_all_finish(result);
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
-      }
-    );
-  });
-}
+  private writeBytesAsync(
+    output: Gio.OutputStream,
+    data: Uint8Array,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      output.write_all_async(
+        data,
+        GLib.PRIORITY_DEFAULT,
+        null,
+        (source: Gio.OutputStream, result: Gio.AsyncResult) => {
+          try {
+            source.write_all_finish(result);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+      );
+    });
+  }
 
   // ============================================================
   // BINARY PROTOCOL
@@ -793,164 +919,291 @@ private writeBytesAsync(
     output.write_all(data, null);
   }
 
-
   // ---------------- MUSIC ----------------
 
-public async getMusicList(): Promise<MusicSong[]> {
-  const response = await this.sendCommand("GET_MUSIC");
-  const json = JSON.parse(response);
+  public async getMusicList(): Promise<MusicSong[]> {
+    const response = await this.sendCommand("GET_MUSIC");
+    const json = JSON.parse(response);
 
-  if (!json.ok) {
-    throw new Error(json.error ?? "Failed to get music list");
+    if (!json.ok) {
+      throw new Error(json.error ?? "Failed to get music list");
+    }
+
+    return json.songs as MusicSong[];
   }
 
-  return json.songs as MusicSong[];
-}
+  public async playMusicOnPhone(id: number): Promise<void> {
+    const response = await this.sendCommand(`PLAY_MUSIC ${id}`);
+    const json = JSON.parse(response);
 
-public async playMusicOnPhone(id: number): Promise<void> {
-  const response = await this.sendCommand(`PLAY_MUSIC ${id}`);
-  const json = JSON.parse(response);
-
-  if (!json.ok) {
-    throw new Error(json.error ?? "Failed to play music on phone");
-  }
-}
-
-/**
- * Downloads an audio stream from Android into a temporary file.
- * The returned path can be opened by GStreamer.
- */
-public async downloadMusic(id: number): Promise<MusicFile> {
-  return this.downloadMusicResource(`STREAM_MUSIC ${id}`, `song-${id}`);
-}
-
-/**
- * Downloads album artwork into a temporary image file.
- */
-public async downloadMusicCover(albumId: number): Promise<MusicFile> {
-  return this.downloadMusicResource(
-    `STREAM_COVER ${albumId}`,
-    `cover-${albumId}`
-  );
-}
-
-private async downloadMusicResource(
-  command: string,
-  filename: string
-): Promise<MusicFile> {
-  if (!this.device) {
-    throw new Error("No device connected");
+    if (!json.ok) {
+      throw new Error(json.error ?? "Failed to play music on phone");
+    }
   }
 
-  let connection: Gio.SocketConnection | null = null;
+  /**
+   * Downloads an audio stream from Android into a temporary file.
+   * The returned path can be opened by GStreamer.
+   */
+  public async downloadMusic(id: number): Promise<MusicFile> {
+    return this.downloadMusicResource(`STREAM_MUSIC ${id}`, `song-${id}`);
+  }
 
-  try {
-    const client = new Gio.SocketClient();
-
-    connection = await this.connectToHost(
-      client,
-      this.device.ip,
-      TcpClient.COMMAND_PORT
+  /**
+   * Downloads album artwork into a temporary image file.
+   */
+  public async downloadMusicCover(albumId: number): Promise<MusicFile> {
+    return this.downloadMusicResource(
+      `STREAM_COVER ${albumId}`,
+      `cover-${albumId}`,
     );
+  }
 
-    const input = connection.get_input_stream();
-    const output = connection.get_output_stream();
-
-await this.writeBytesAsync(
-  output,
-  new TextEncoder().encode(command + "\n")
-);
-
-const headerLine = await this.readLineAsync(input);
-
-    if (!headerLine) {
-      throw new Error("Android returned an empty stream response");
+  private async downloadMusicResource(
+    command: string,
+    filename: string,
+  ): Promise<MusicFile> {
+    if (!this.device) {
+      throw new Error("No device connected");
     }
 
-    const header = JSON.parse(headerLine);
+    let connection: Gio.SocketConnection | null = null;
 
-    if (!header.ok) {
-      throw new Error(header.error ?? "Android stream failed");
+    try {
+      const client = new Gio.SocketClient();
+
+      connection = await this.connectToHost(
+        client,
+        this.device.ip,
+        TcpClient.COMMAND_PORT,
+      );
+
+      const input = connection.get_input_stream();
+      const output = connection.get_output_stream();
+
+      await this.writeBytesAsync(
+        output,
+        new TextEncoder().encode(command + "\n"),
+      );
+
+      const headerLine = await this.readLineAsync(input);
+
+      if (!headerLine) {
+        throw new Error("Android returned an empty stream response");
+      }
+
+      const header = JSON.parse(headerLine);
+
+      if (!header.ok) {
+        throw new Error(header.error ?? "Android stream failed");
+      }
+
+      const size = Number(header.size);
+      const mimeType = String(header.mimeType ?? "application/octet-stream");
+
+      if (
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        size > 512 * 1024 * 1024
+      ) {
+        throw new Error("Invalid or unsupported stream size");
+      }
+
+      // Then read exactly the binary payload size.
+      const data = await this.readBinaryPayload(input, size);
+
+      const extension = this.getMusicExtension(mimeType);
+      const path = GLib.build_filenamev([
+        GLib.get_tmp_dir(),
+        `sendme-${filename}-${Date.now()}.${extension}`,
+      ]);
+
+      GLib.file_set_contents(path, data);
+
+      return {
+        path,
+        mimeType,
+        size,
+      };
+    } finally {
+      try {
+        connection?.close(null);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+
+  private async readBinaryPayload(
+    input: Gio.InputStream,
+    expectedSize: number,
+  ): Promise<Uint8Array> {
+    const result = new Uint8Array(expectedSize);
+    let offset = 0;
+
+    while (offset < expectedSize) {
+      const chunkSize = Math.min(64 * 1024, expectedSize - offset);
+
+      const chunk = await this.readBytesAsync(input, chunkSize);
+
+      if (chunk.length === 0) {
+        throw new Error(`Incomplete stream: ${offset}/${expectedSize} bytes`);
+      }
+
+      result.set(chunk, offset);
+      offset += chunk.length;
     }
 
-    const size = Number(header.size);
-    const mimeType = String(header.mimeType ?? "application/octet-stream");
+    return result;
+  }
 
-    if (!Number.isSafeInteger(size) || size <= 0 || size > 512 * 1024 * 1024) {
-      throw new Error("Invalid or unsupported stream size");
+  private readFileAsync(file: Gio.File): Promise<Gio.FileInputStream> {
+    return new Promise((resolve, reject) => {
+      file.read_async(
+        GLib.PRIORITY_DEFAULT,
+        null,
+        (source: Gio.File, result: Gio.AsyncResult) => {
+          try {
+            resolve(source.read_finish(result));
+          } catch (error) {
+            reject(error);
+          }
+        },
+      );
+    });
+  }
+
+  private writeAllAsync(
+    output: Gio.OutputStream,
+    data: Uint8Array,
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      output.write_all_async(
+        data,
+        GLib.PRIORITY_DEFAULT,
+        null,
+        (source: Gio.OutputStream, result: Gio.AsyncResult) => {
+          try {
+            source.write_all_finish(result);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+      );
+    });
+  }
+
+  private async writeIntAsync(
+    output: Gio.OutputStream,
+    value: number,
+  ): Promise<void> {
+    const buffer = new ArrayBuffer(4);
+    new DataView(buffer).setInt32(0, value, false);
+    await this.writeAllAsync(output, new Uint8Array(buffer));
+  }
+
+  private async writeLongAsync(
+    output: Gio.OutputStream,
+    value: number,
+  ): Promise<void> {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`Invalid file size: ${value}`);
     }
 
-    // Then read exactly the binary payload size.
-    const data = await this.readBinaryPayload(input, size);
+    const buffer = new ArrayBuffer(8);
+    new DataView(buffer).setBigInt64(0, BigInt(value), false);
+    await this.writeAllAsync(output, new Uint8Array(buffer));
+  }
 
-    const extension = this.getMusicExtension(mimeType);
-    const path = GLib.build_filenamev([
-      GLib.get_tmp_dir(),
-      `sendme-${filename}-${Date.now()}.${extension}`,
-    ]);
+  private async writeStringAsync(
+    output: Gio.OutputStream,
+    value: string,
+  ): Promise<void> {
+    const data = new TextEncoder().encode(value);
 
-    GLib.file_set_contents(path, data);
+    if (data.length > 1024 * 1024) {
+      throw new Error("File metadata string is too large");
+    }
 
-    return {
-      path,
-      mimeType,
-      size,
+    await this.writeIntAsync(output, data.length);
+    await this.writeAllAsync(output, data);
+  }
+
+  private getMusicExtension(mimeType: string): string {
+    const extensions: Record<string, string> = {
+      "audio/mpeg": "mp3",
+      "audio/mp4": "m4a",
+      "audio/aac": "aac",
+      "audio/flac": "flac",
+      "audio/ogg": "ogg",
+      "audio/opus": "opus",
+      "audio/wav": "wav",
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
     };
 
-  } finally {
-    try {
-      connection?.close(null);
-    } catch {
-      // Ignore close errors.
-    }
-  }
-}
-
-private async readBinaryPayload(
-  input: Gio.InputStream,
-  expectedSize: number
-): Promise<Uint8Array> {
-  const result = new Uint8Array(expectedSize);
-  let offset = 0;
-
-  while (offset < expectedSize) {
-    const chunkSize = Math.min(
-      64 * 1024,
-      expectedSize - offset
-    );
-
-    const chunk = await this.readBytesAsync(
-      input,
-      chunkSize
-    );
-
-    if (chunk.length === 0) {
-      throw new Error(
-        `Incomplete stream: ${offset}/${expectedSize} bytes`
-      );
-    }
-
-    result.set(chunk, offset);
-    offset += chunk.length;
+    return extensions[mimeType] ?? "bin";
   }
 
-  return result;
-}
+  private async readExactAsync(
+    input: Gio.InputStream,
+    size: number,
+  ): Promise<Uint8Array> {
+    const result = new Uint8Array(size);
+    let offset = 0;
 
-private getMusicExtension(mimeType: string): string {
-  const extensions: Record<string, string> = {
-    "audio/mpeg": "mp3",
-    "audio/mp4": "m4a",
-    "audio/aac": "aac",
-    "audio/flac": "flac",
-    "audio/ogg": "ogg",
-    "audio/opus": "opus",
-    "audio/wav": "wav",
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-  };
+    while (offset < size) {
+      const chunk = await this.readBytesAsync(input, size - offset);
 
-  return extensions[mimeType] ?? "bin";
-}
+      if (chunk.length === 0) {
+        throw new Error("Unexpected end of stream");
+      }
+
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+
+    return result;
+  }
+
+  private async readIntAsync(input: Gio.InputStream): Promise<number> {
+    const data = await this.readExactAsync(input, 4);
+
+    return new DataView(data.buffer, data.byteOffset, data.byteLength).getInt32(
+      0,
+      false,
+    );
+  }
+
+  private async readLongAsync(input: Gio.InputStream): Promise<number> {
+    const data = await this.readExactAsync(input, 8);
+
+    const value = new DataView(
+      data.buffer,
+      data.byteOffset,
+      data.byteLength,
+    ).getBigInt64(0, false);
+
+    const number = Number(value);
+
+    if (!Number.isSafeInteger(number) || number < 0) {
+      throw new Error(`Invalid file size: ${value}`);
+    }
+
+    return number;
+  }
+
+  private async readStringAsync(input: Gio.InputStream): Promise<string> {
+    const length = await this.readIntAsync(input);
+
+    if (length < 0 || length > 1024 * 1024) {
+      throw new Error(`Invalid string length: ${length}`);
+    }
+
+    const data = await this.readExactAsync(input, length);
+
+    return new TextDecoder().decode(data);
+  }
 }

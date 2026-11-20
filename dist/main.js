@@ -445,6 +445,20 @@ var init_FileManager = __esm({
   }
 });
 
+// src/Core/paths.ts
+import GLib4 from "gi://GLib?version=2.0";
+import Gio3 from "gi://Gio?version=2.0";
+function assetPath(name) {
+  const coreDir = Gio3.File.new_for_uri(import.meta.url).get_parent();
+  const root = coreDir.get_parent().get_path();
+  return GLib4.build_filenamev([root, "assets", name]);
+}
+var init_paths = __esm({
+  "src/Core/paths.ts"() {
+    "use strict";
+  }
+});
+
 // src/Core/TcpClient.ts
 var TcpClient;
 var init_TcpClient = __esm({
@@ -454,10 +468,12 @@ var init_TcpClient = __esm({
     init_notify_0();
     init_glib_2();
     init_FileManager();
+    init_paths();
     TcpClient = class _TcpClient {
       static COMMAND_PORT = 45456;
       static FILE_PORT = 45455;
       static BUFFER_SIZE = 64 * 1024;
+      transferProgressCallbacks = [];
       static notifyInitialized = false;
       fileService = null;
       device = null;
@@ -497,6 +513,20 @@ var init_TcpClient = __esm({
             this.fileReceivedCallbacks.splice(index, 1);
           }
         };
+      }
+      onTransferProgress(callback) {
+        this.transferProgressCallbacks.push(callback);
+        return () => {
+          const index = this.transferProgressCallbacks.indexOf(callback);
+          if (index >= 0) {
+            this.transferProgressCallbacks.splice(index, 1);
+          }
+        };
+      }
+      emitTransferProgress(progress) {
+        for (const callback of [...this.transferProgressCallbacks]) {
+          callback(progress);
+        }
       }
       onTransferError(callback) {
         this.transferErrorCallbacks.push(callback);
@@ -540,7 +570,7 @@ var init_TcpClient = __esm({
             "incoming",
             (_service, connection) => {
               console.log("Incoming TCP file connection");
-              this.handleIncomingConnection(connection);
+              void this.handleIncomingConnection(connection);
               return true;
             }
           );
@@ -570,25 +600,67 @@ var init_TcpClient = __esm({
       // ============================================================
       // INCOMING TRANSFER
       // ============================================================
-      handleIncomingConnection(connection) {
+      async handleIncomingConnection(connection) {
         try {
           const input = connection.get_input_stream();
-          const fileCount = this.readInt(input);
+          const fileCount = await this.readIntAsync(input);
           if (fileCount < 0 || fileCount > 1e4) {
-            throw new Error(`Invalid file count received: ${fileCount}`);
+            throw new Error(`Invalid file count: ${fileCount}`);
           }
-          console.log(`Incoming transfer contains ${fileCount} file(s)`);
+          console.log(`Receiving ${fileCount} files`);
           for (let i = 0; i < fileCount; i++) {
-            const name = this.readString(input);
-            const mime = this.readString(input);
-            const size = this.readLong(input);
+            const name = await this.readStringAsync(input);
+            const mime = await this.readStringAsync(input);
+            const size = await this.readLongAsync(input);
             if (size < 0) {
-              throw new Error(`Invalid file size for "${name}"`);
+              throw new Error(`Invalid file size: ${name}`);
             }
-            const receivedFile = this.saveReceivedFile(name, mime, input, size);
-            console.log(`Received successfully: ${receivedFile.path}`);
+            const safeName = this.sanitizeFileName(name);
+            const startTime = glib_2_default.get_monotonic_time();
+            this.emitTransferProgress({
+              fileName: safeName,
+              fileIndex: i + 1,
+              fileCount,
+              fileSent: 0,
+              fileSize: size,
+              totalSent: 0,
+              totalSize: size,
+              percent: size === 0 ? 100 : 0,
+              speed: 0
+            });
+            const filePath = await this.receiveFileWithProgress(
+              safeName,
+              mime,
+              input,
+              size,
+              (received) => {
+                const elapsed = Math.max(
+                  1e-3,
+                  (glib_2_default.get_monotonic_time() - startTime) / 1e6
+                );
+                this.emitTransferProgress({
+                  fileName: safeName,
+                  fileIndex: i + 1,
+                  fileCount,
+                  fileSent: received,
+                  fileSize: size,
+                  totalSent: received,
+                  totalSize: size,
+                  percent: size > 0 ? received / size * 100 : 100,
+                  speed: received / elapsed
+                });
+              }
+            );
+            const receivedFile = {
+              name: safeName,
+              path: filePath,
+              mime,
+              size,
+              receivedAt: Date.now()
+            };
             this.emitFileReceived(receivedFile);
             this.showFileReceivedNotification(receivedFile);
+            console.log(`Received successfully: ${filePath}`);
           }
           console.log("Incoming transfer finished");
         } catch (error) {
@@ -599,7 +671,47 @@ var init_TcpClient = __esm({
           try {
             connection.close(null);
           } catch (error) {
-            console.warn("Error closing incoming connection:", error);
+            console.warn("Error closing connection:", error);
+          }
+        }
+      }
+      async receiveFileWithProgress(name, mime, input, size, onProgress) {
+        const root = this.fileManager["root"];
+        const folder = this.fileManager["folderForMime"](mime);
+        const path = this.getUniqueFilePath(`${root}/${folder}`, name);
+        const file = gio_2_default.File.new_for_path(path);
+        const output = file.replace(null, false, gio_2_default.FileCreateFlags.NONE, null);
+        let received = 0;
+        let completed = false;
+        let lastEmit = 0;
+        try {
+          while (received < size) {
+            const chunkSize = Math.min(64 * 1024, size - received);
+            const bytes = await this.readBytesAsync(input, chunkSize);
+            if (bytes.length === 0) {
+              throw new Error(`Incomplete file: ${name} (${received}/${size})`);
+            }
+            output.write_all(bytes, null);
+            received += bytes.length;
+            const now = glib_2_default.get_monotonic_time();
+            if (now - lastEmit > 1e5 || received === size) {
+              lastEmit = now;
+              onProgress(received);
+            }
+          }
+          completed = true;
+          return path;
+        } finally {
+          try {
+            output.close(null);
+          } catch (error) {
+            console.warn("Failed to close output:", error);
+          }
+          if (!completed) {
+            try {
+              file.delete(null);
+            } catch {
+            }
           }
         }
       }
@@ -664,7 +776,8 @@ var init_TcpClient = __esm({
           const notification = new notify_0_default.Notification({
             summary: "File Received",
             body: `${file.name}
-${glib_2_default.format_size(file.size)}`
+${glib_2_default.format_size(file.size)}`,
+            icon_name: assetPath("SendmeApp.png")
           });
           notification.add_action(
             "open",
@@ -687,89 +800,120 @@ ${glib_2_default.format_size(file.size)}`
       // ============================================================
       // SEND FILES
       // ============================================================
-      async sendFiles(files) {
+      async sendFiles(files, onProgress) {
         if (!this.device) {
           throw new Error("No device set. Call setDevice() first.");
         }
-        if (files.length === 0) {
-          return;
-        }
+        if (files.length === 0) return;
         let connection = null;
         try {
+          const fileMetadata = files.map((file) => {
+            const info = file.query_info(
+              "standard::size,standard::content-type,standard::type",
+              gio_2_default.FileQueryInfoFlags.NONE,
+              null
+            );
+            if (info.get_file_type() !== gio_2_default.FileType.REGULAR) {
+              throw new Error(
+                `${file.get_basename() ?? "Unknown"} is not a regular file`
+              );
+            }
+            const size = info.get_size();
+            if (!Number.isSafeInteger(size) || size < 0) {
+              throw new Error(`Invalid file size: ${file.get_basename()}`);
+            }
+            return {
+              file,
+              name: file.get_basename() ?? "unknown",
+              mime: info.get_content_type() ?? "application/octet-stream",
+              size
+            };
+          });
+          const totalSize = fileMetadata.reduce(
+            (total, item) => total + item.size,
+            0
+          );
+          if (!Number.isSafeInteger(totalSize)) {
+            throw new Error("Total transfer size is too large");
+          }
           const client = new gio_2_default.SocketClient();
-          console.log(`CONNECTING TO ${this.device.ip}:${_TcpClient.FILE_PORT}`);
           connection = await this.connectToHost(
             client,
             this.device.ip,
             _TcpClient.FILE_PORT
           );
-          console.log(`CONNECTED TO ${this.device.ip}:${_TcpClient.FILE_PORT}`);
           const output = connection.get_output_stream();
-          console.log(`WRITING FILE COUNT: ${files.length}`);
-          this.writeInt(output, files.length);
-          console.log(`FILE COUNT WRITTEN`);
-          for (const file of files) {
-            const info = file.query_info(
-              "standard::size,standard::content-type",
-              gio_2_default.FileQueryInfoFlags.NONE,
-              null
-            );
-            const name = file.get_basename() ?? "unknown";
-            const mime = info.get_content_type() ?? "application/octet-stream";
-            const size = info.get_size();
-            console.log(`Sending ${name} (${glib_2_default.format_size(size)})`);
-            console.log(`WRITING NAME: ${name}`);
-            this.writeString(output, name);
-            console.log(`WRITING MIME: ${mime}`);
-            this.writeString(output, mime);
-            console.log(`WRITING SIZE: ${size}`);
-            this.writeLong(output, size);
-            console.log(`METADATA WRITTEN`);
-            console.log(`OPENING FILE: ${name}`);
-            const input = file.read(null);
-            console.log(`FILE OPENED: ${name}`);
+          await this.writeIntAsync(output, files.length);
+          let totalSent = 0;
+          const startTime = glib_2_default.get_monotonic_time();
+          for (let index = 0; index < fileMetadata.length; index++) {
+            const item = fileMetadata[index];
+            await this.writeStringAsync(output, item.name);
+            await this.writeStringAsync(output, item.mime);
+            await this.writeLongAsync(output, item.size);
+            const input = await this.readFileAsync(item.file);
+            let fileSent = 0;
             try {
-              let remaining = size;
-              let sent = 0;
-              while (remaining > 0) {
-                const chunkSize = Math.min(_TcpClient.BUFFER_SIZE, remaining);
-                console.log(
-                  `READING ${chunkSize} BYTES | sent=${sent} remaining=${remaining}`
+              while (fileSent < item.size) {
+                const chunkSize = Math.min(
+                  _TcpClient.BUFFER_SIZE,
+                  item.size - fileSent
                 );
-                const bytes = input.read_bytes(chunkSize, null);
-                console.log(`READ RETURNED`);
-                const data = bytes.get_data();
-                console.log(`DATA LENGTH: ${data ? data.length : "null"}`);
-                if (!data || data.length === 0) {
-                  throw new Error(`Unexpected end of file while reading "${name}"`);
+                const bytes = await this.readBytesAsync(input, chunkSize);
+                if (bytes.length === 0) {
+                  throw new Error(
+                    `File ended unexpectedly: ${item.name} (${fileSent}/${item.size} bytes)`
+                  );
                 }
-                console.log(`WRITING ${data.length} BYTES`);
-                output.write_all(data, null);
-                console.log(`WRITE RETURNED`);
-                sent += data.length;
-                remaining -= data.length;
-                console.log(`PROGRESS: ${sent}/${size}`);
+                await this.writeAllAsync(output, bytes);
+                fileSent += bytes.length;
+                totalSent += bytes.length;
+                const elapsed = Math.max(
+                  1e-3,
+                  (glib_2_default.get_monotonic_time() - startTime) / 1e6
+                );
+                const speed = totalSent / elapsed;
+                onProgress?.({
+                  fileName: item.name,
+                  fileIndex: index + 1,
+                  fileCount: fileMetadata.length,
+                  fileSent,
+                  fileSize: item.size,
+                  totalSent,
+                  totalSize,
+                  percent: totalSize > 0 ? totalSent / totalSize * 100 : 100,
+                  speed
+                });
               }
             } finally {
-              console.log(`CLOSING INPUT: ${name}`);
               input.close(null);
-              console.log(`INPUT CLOSED: ${name}`);
             }
-            console.log(`Finished sending ${name}`);
+            if (fileSent !== item.size) {
+              throw new Error(
+                `File size mismatch: ${item.name} (${fileSent}/${item.size})`
+              );
+            }
           }
+          onProgress?.({
+            fileName: fileMetadata[fileMetadata.length - 1].name,
+            fileIndex: files.length,
+            fileCount: files.length,
+            fileSent: fileMetadata[fileMetadata.length - 1].size,
+            fileSize: fileMetadata[fileMetadata.length - 1].size,
+            totalSent,
+            totalSize,
+            percent: 100,
+            speed: totalSent / Math.max(1e-3, (glib_2_default.get_monotonic_time() - startTime) / 1e6)
+          });
           console.log("All files sent successfully");
         } catch (error) {
           console.error("Failed to send files:", error);
           throw error;
         } finally {
-          if (connection) {
-            try {
-              console.log("CLOSING TCP CONNECTION");
-              connection.close(null);
-              console.log("TCP CONNECTION CLOSED");
-            } catch (error) {
-              console.warn("Error closing send connection:", error);
-            }
+          try {
+            connection?.close(null);
+          } catch (error) {
+            console.warn("Error closing send connection:", error);
           }
         }
       }
@@ -801,10 +945,7 @@ ${glib_2_default.format_size(file.size)}`
           );
           const input = connection.get_input_stream();
           const output = connection.get_output_stream();
-          this.writeBytes(
-            output,
-            new TextEncoder().encode(command + "\n")
-          );
+          this.writeBytes(output, new TextEncoder().encode(command + "\n"));
           let response = "";
           while (true) {
             const line = this.readLine(input);
@@ -832,9 +973,7 @@ ${glib_2_default.format_size(file.size)}`
               try {
                 resolve(source.connect_to_host_finish(result));
               } catch (error) {
-                reject(
-                  new Error(`Connection failed (${ip}:${port}): ${error}`)
-                );
+                reject(new Error(`Connection failed (${ip}:${port}): ${error}`));
               }
             }
           );
@@ -852,9 +991,7 @@ ${glib_2_default.format_size(file.size)}`
         if (result.length >= 1024 * 1024) {
           throw new Error("Response header is too large");
         }
-        return new TextDecoder().decode(
-          new Uint8Array(result)
-        ).replace(/\r$/, "");
+        return new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "");
       }
       readBytesAsync(input, size) {
         return new Promise((resolve, reject) => {
@@ -865,7 +1002,7 @@ ${glib_2_default.format_size(file.size)}`
             (source, result) => {
               try {
                 const bytes = source.read_bytes_finish(result);
-                resolve(bytes.get_data());
+                resolve(new Uint8Array(bytes.toArray()));
               } catch (error) {
                 reject(error);
               }
@@ -1053,23 +1190,68 @@ ${glib_2_default.format_size(file.size)}`
         const result = new Uint8Array(expectedSize);
         let offset = 0;
         while (offset < expectedSize) {
-          const chunkSize = Math.min(
-            64 * 1024,
-            expectedSize - offset
-          );
-          const chunk = await this.readBytesAsync(
-            input,
-            chunkSize
-          );
+          const chunkSize = Math.min(64 * 1024, expectedSize - offset);
+          const chunk = await this.readBytesAsync(input, chunkSize);
           if (chunk.length === 0) {
-            throw new Error(
-              `Incomplete stream: ${offset}/${expectedSize} bytes`
-            );
+            throw new Error(`Incomplete stream: ${offset}/${expectedSize} bytes`);
           }
           result.set(chunk, offset);
           offset += chunk.length;
         }
         return result;
+      }
+      readFileAsync(file) {
+        return new Promise((resolve, reject) => {
+          file.read_async(
+            glib_2_default.PRIORITY_DEFAULT,
+            null,
+            (source, result) => {
+              try {
+                resolve(source.read_finish(result));
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      writeAllAsync(output, data) {
+        return new Promise((resolve, reject) => {
+          output.write_all_async(
+            data,
+            glib_2_default.PRIORITY_DEFAULT,
+            null,
+            (source, result) => {
+              try {
+                source.write_all_finish(result);
+                resolve();
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      async writeIntAsync(output, value) {
+        const buffer = new ArrayBuffer(4);
+        new DataView(buffer).setInt32(0, value, false);
+        await this.writeAllAsync(output, new Uint8Array(buffer));
+      }
+      async writeLongAsync(output, value) {
+        if (!Number.isSafeInteger(value) || value < 0) {
+          throw new Error(`Invalid file size: ${value}`);
+        }
+        const buffer = new ArrayBuffer(8);
+        new DataView(buffer).setBigInt64(0, BigInt(value), false);
+        await this.writeAllAsync(output, new Uint8Array(buffer));
+      }
+      async writeStringAsync(output, value) {
+        const data = new TextEncoder().encode(value);
+        if (data.length > 1024 * 1024) {
+          throw new Error("File metadata string is too large");
+        }
+        await this.writeIntAsync(output, data.length);
+        await this.writeAllAsync(output, data);
       }
       getMusicExtension(mimeType) {
         const extensions = {
@@ -1086,13 +1268,54 @@ ${glib_2_default.format_size(file.size)}`
         };
         return extensions[mimeType] ?? "bin";
       }
+      async readExactAsync(input, size) {
+        const result = new Uint8Array(size);
+        let offset = 0;
+        while (offset < size) {
+          const chunk = await this.readBytesAsync(input, size - offset);
+          if (chunk.length === 0) {
+            throw new Error("Unexpected end of stream");
+          }
+          result.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return result;
+      }
+      async readIntAsync(input) {
+        const data = await this.readExactAsync(input, 4);
+        return new DataView(data.buffer, data.byteOffset, data.byteLength).getInt32(
+          0,
+          false
+        );
+      }
+      async readLongAsync(input) {
+        const data = await this.readExactAsync(input, 8);
+        const value = new DataView(
+          data.buffer,
+          data.byteOffset,
+          data.byteLength
+        ).getBigInt64(0, false);
+        const number = Number(value);
+        if (!Number.isSafeInteger(number) || number < 0) {
+          throw new Error(`Invalid file size: ${value}`);
+        }
+        return number;
+      }
+      async readStringAsync(input) {
+        const length = await this.readIntAsync(input);
+        if (length < 0 || length > 1024 * 1024) {
+          throw new Error(`Invalid string length: ${length}`);
+        }
+        const data = await this.readExactAsync(input, length);
+        return new TextDecoder().decode(data);
+      }
     };
   }
 });
 
 // src/Pages/send-page.ts
 import Gtk3 from "gi://Gtk?version=4.0";
-import Gio3 from "gi://Gio?version=2.0";
+import Gio4 from "gi://Gio?version=2.0";
 import Gdk from "gi://Gdk";
 var SendPage;
 var init_send_page = __esm({
@@ -1515,7 +1738,7 @@ var init_send_page = __esm({
         let totalSize = 0;
         this.selectedFiles.forEach((file) => {
           try {
-            const info = file.query_info("standard::size", Gio3.FileQueryInfoFlags.NONE, null);
+            const info = file.query_info("standard::size", Gio4.FileQueryInfoFlags.NONE, null);
             if (info) {
               totalSize += info.get_size();
             }
@@ -1539,12 +1762,14 @@ var init_send_page = __esm({
         }
         const device = this.pairManager.getDevice();
         if (!device) {
-          this.showStatus("No device connected. Please wait for discovery.", true);
+          this.showStatus("No device connected", true);
           return;
         }
         if (!this.tcpClient) {
           this.tcpClient = new TcpClient(device);
         }
+        this.tcpClient.setDevice(device);
+        const filesToSend = [...this.selectedFiles];
         if (this.sendButton) {
           this.sendButton.set_sensitive(false);
           this.sendButton.set_label("Sending...");
@@ -1555,45 +1780,34 @@ var init_send_page = __esm({
           this.progressBar.set_text("Connecting...");
         }
         try {
-          this.showStatus("Sending files...", false);
-          const progressInterval = setInterval(() => {
-            if (this.progressBar) {
-              const current = this.progressBar.get_fraction();
-              const increment = (0.1 + Math.random() * 0.2) / (this.selectedFiles.length + 1);
-              const newValue = Math.min(current + increment, 0.95);
-              this.progressBar.set_fraction(newValue);
-              this.progressBar.set_text(`${Math.round(newValue * 100)}%`);
+          this.showStatus("Connecting to Android...", false);
+          await this.tcpClient.sendFiles(
+            filesToSend,
+            (progress) => {
+              this.updateTransferProgress(progress);
             }
-          }, 500);
-          await this.tcpClient.sendFiles(this.selectedFiles);
-          clearInterval(progressInterval);
+          );
           if (this.progressBar) {
             this.progressBar.set_fraction(1);
-            this.progressBar.set_text("Complete!");
+            this.progressBar.set_text("Complete");
           }
-          this.showStatus("\u2705 Files sent successfully!", false);
-          setTimeout(() => {
-            this.clearFiles();
-            if (this.progressBar) {
+          this.showStatus("Files sent successfully!", false);
+          this.selectedFiles = [];
+          this.updateFileList();
+        } catch (error) {
+          console.error("Error sending files:", error);
+          const message = error instanceof Error ? error.message : String(error);
+          this.showStatus(`Transfer failed: ${message}`, true);
+        } finally {
+          if (this.sendButton) {
+            this.sendButton.set_sensitive(this.selectedFiles.length > 0);
+            this.sendButton.set_label("Send Files");
+          }
+          if (this.progressBar) {
+            if (this.selectedFiles.length === 0) {
               this.progressBar.set_visible(false);
               this.progressBar.set_fraction(0);
             }
-            if (this.sendButton) {
-              this.sendButton.set_sensitive(true);
-              this.sendButton.set_label("Send Files");
-            }
-            this.showStatus("", false);
-          }, 2e3);
-        } catch (error) {
-          console.error("Error sending files:", error);
-          if (this.progressBar) {
-            this.progressBar.set_visible(false);
-            this.progressBar.set_fraction(0);
-          }
-          this.showStatus(`\u274C Error: ${error}`, true);
-          if (this.sendButton) {
-            this.sendButton.set_sensitive(true);
-            this.sendButton.set_label("Send Files");
           }
         }
       }
@@ -1601,7 +1815,7 @@ var init_send_page = __esm({
         try {
           const info = file.query_info(
             "standard::content-type",
-            Gio3.FileQueryInfoFlags.NONE,
+            Gio4.FileQueryInfoFlags.NONE,
             null
           );
           if (info) {
@@ -1622,7 +1836,7 @@ var init_send_page = __esm({
       }
       getFileSize(file) {
         try {
-          const info = file.query_info("standard::size", Gio3.FileQueryInfoFlags.NONE, null);
+          const info = file.query_info("standard::size", Gio4.FileQueryInfoFlags.NONE, null);
           if (info) {
             const size = info.get_size();
             return this.formatSize(size);
@@ -1651,6 +1865,20 @@ var init_send_page = __esm({
           this.statusLabel.add_css_class("dim-label");
         }
       }
+      updateTransferProgress(progress) {
+        if (this.progressBar) {
+          this.progressBar.set_visible(true);
+          this.progressBar.set_fraction(progress.percent / 100);
+          this.progressBar.set_text(`${progress.percent.toFixed(1)}%`);
+        }
+        const sent = this.formatSize(progress.totalSent);
+        const total = this.formatSize(progress.totalSize);
+        const speed = `${this.formatSize(progress.speed)}/s`;
+        this.showStatus(
+          `Sending ${progress.fileName} \xB7 File ${progress.fileIndex}/${progress.fileCount} \xB7 ${sent} / ${total} \xB7 ${speed}`,
+          false
+        );
+      }
       // Cleanup method
       cleanup() {
         if (this.tcpClient) {
@@ -1668,28 +1896,75 @@ var init_PairManager = __esm({
   "src/Core/PairManager.ts"() {
     "use strict";
     PairManager = class {
-      paired = null;
-      storageKey = "paired-device";
-      setDevice(device) {
-        this.paired = device;
-        print("Paired device:", JSON.stringify(device));
+      constructor(settings) {
+        this.settings = settings;
+        this.loadDevices();
+      }
+      settings;
+      pairedDevices = [];
+      activeDevice = null;
+      setActiveDevice(device) {
+        this.activeDevice = device;
       }
       getDevice() {
-        return this.paired;
+        return this.activeDevice;
       }
-      getIp() {
-        return this.paired?.ip ?? null;
+      loadDevices() {
+        try {
+          const data = this.settings.pairedDevices;
+          const devices = JSON.parse(data);
+          if (!Array.isArray(devices)) {
+            throw new Error("Invalid device list");
+          }
+          this.pairedDevices = devices.filter(
+            (device) => typeof device.id === "string" && typeof device.name === "string" && typeof device.ip === "string" && typeof device.os === "string" && typeof device.lastSeen === "number"
+          );
+          print(`Loaded ${this.pairedDevices.length} paired devices`);
+        } catch (error) {
+          print(`Failed to load paired devices: ${error}`);
+          this.pairedDevices = [];
+        }
+      }
+      saveDevices() {
+        this.settings.pairedDevices = JSON.stringify(this.pairedDevices);
+      }
+      getDevices() {
+        return [...this.pairedDevices];
+      }
+      getDeviceById(id) {
+        return this.pairedDevices.find((device) => device.id === id) ?? null;
+      }
+      isPaired(id) {
+        return this.getDeviceById(id) !== null;
+      }
+      addDevice(device) {
+        const existing = this.getDeviceById(device.id);
+        if (existing) {
+          this.updateDevice(device);
+          return;
+        }
+        this.pairedDevices.push(device);
+        this.saveDevices();
+        print(`Device paired: ${device.name}`);
+      }
+      updateDevice(device) {
+        const index = this.pairedDevices.findIndex((item) => item.id === device.id);
+        if (index === -1) return;
+        this.pairedDevices[index] = {
+          ...this.pairedDevices[index],
+          ...device
+        };
+        this.saveDevices();
+      }
+      removeDevice(id) {
+        this.pairedDevices = this.pairedDevices.filter(
+          (device) => device.id !== id
+        );
+        this.saveDevices();
       }
       clear() {
-        this.paired = null;
-      }
-      isConnected() {
-        return this.paired !== null;
-      }
-      updateLastSeen() {
-        if (this.paired) {
-          this.paired.lastSeen = Date.now();
-        }
+        this.pairedDevices = [];
+        this.saveDevices();
       }
     };
   }
@@ -2120,8 +2395,8 @@ var init_sms_page = __esm({
 
 // src/Pages/receive-page.ts
 import Gtk5 from "gi://Gtk?version=4.0";
-import GLib4 from "gi://GLib";
-import Gio4 from "gi://Gio?version=2.0";
+import GLib5 from "gi://GLib";
+import Gio5 from "gi://Gio?version=2.0";
 var ReceivePage;
 var init_receive_page = __esm({
   "src/Pages/receive-page.ts"() {
@@ -2131,24 +2406,22 @@ var init_receive_page = __esm({
       mainBox = null;
       listBox = null;
       statusLabel = null;
+      progressBar = null;
+      unsubscribeProgress = null;
       receivedFiles = [];
       unsubscribeReceived = null;
       unsubscribeError = null;
       constructor(tcpClient) {
         this.tcpClient = tcpClient;
-        this.unsubscribeReceived = this.tcpClient.onFileReceived(
-          (file) => {
-            this.addReceivedFile(file);
-          }
-        );
-        this.unsubscribeError = this.tcpClient.onTransferError(
-          (error) => {
-            this.showStatus(
-              `Receive error: ${error.message}`,
-              true
-            );
-          }
-        );
+        this.unsubscribeReceived = this.tcpClient.onFileReceived((file) => {
+          this.addReceivedFile(file);
+        });
+        this.unsubscribeError = this.tcpClient.onTransferError((error) => {
+          this.showStatus(`Receive error: ${error.message}`, true);
+        });
+        this.unsubscribeProgress = this.tcpClient.onTransferProgress((progress) => {
+          this.updateTransferProgress(progress);
+        });
       }
       createReceivePage() {
         this.mainBox = new Gtk5.Box({
@@ -2159,15 +2432,9 @@ var init_receive_page = __esm({
           margin_start: 24,
           margin_end: 24
         });
-        this.mainBox.append(
-          this.createHeader()
-        );
-        this.mainBox.append(
-          this.createStatus()
-        );
-        this.mainBox.append(
-          this.createFileList()
-        );
+        this.mainBox.append(this.createHeader());
+        this.mainBox.append(this.createStatus());
+        this.mainBox.append(this.createFileList());
         return this.mainBox;
       }
       createHeader() {
@@ -2200,24 +2467,46 @@ var init_receive_page = __esm({
         box.append(titleBox);
         return box;
       }
+      updateTransferProgress(progress) {
+        if (!this.progressBar) return;
+        const percent = Math.min(100, Math.max(0, progress.percent));
+        this.progressBar.set_visible(true);
+        this.progressBar.set_fraction(percent / 100);
+        this.progressBar.set_text(`${percent.toFixed(1)}%`);
+        const received = GLib5.format_size(progress.fileSent);
+        const total = GLib5.format_size(progress.fileSize);
+        const speed = GLib5.format_size(Math.round(progress.speed)) + "/s";
+        this.showStatus(
+          `Receiving ${progress.fileName} \xB7 File ${progress.fileIndex}/${progress.fileCount} \xB7 ${received} / ${total} \xB7 ${speed}`,
+          false
+        );
+      }
       createStatus() {
+        const box = new Gtk5.Box({
+          orientation: Gtk5.Orientation.VERTICAL,
+          spacing: 8,
+          hexpand: true
+        });
         this.statusLabel = new Gtk5.Label({
           label: "",
-          halign: Gtk5.Align.CENTER,
+          halign: Gtk5.Align.START,
           visible: false
         });
-        this.statusLabel.add_css_class(
-          "dim-label"
-        );
-        return this.statusLabel;
+        this.statusLabel.add_css_class("dim-label");
+        this.progressBar = new Gtk5.ProgressBar({
+          show_text: true,
+          hexpand: true,
+          visible: false
+        });
+        box.append(this.statusLabel);
+        box.append(this.progressBar);
+        return box;
       }
       createFileList() {
         this.listBox = new Gtk5.ListBox({
           selection_mode: Gtk5.SelectionMode.NONE
         });
-        this.listBox.add_css_class(
-          "boxed-list"
-        );
+        this.listBox.add_css_class("boxed-list");
         this.showEmptyState();
         return this.listBox;
       }
@@ -2227,10 +2516,8 @@ var init_receive_page = __esm({
       addReceivedFile(file) {
         this.receivedFiles.unshift(file);
         this.updateFileList();
-        this.showStatus(
-          `Received ${file.name}`,
-          false
-        );
+        this.progressBar?.set_visible(false);
+        this.showStatus(`Received ${file.name}`, false);
       }
       updateFileList() {
         if (!this.listBox) {
@@ -2246,9 +2533,7 @@ var init_receive_page = __esm({
           return;
         }
         for (const file of this.receivedFiles) {
-          this.listBox.append(
-            this.createFileRow(file)
-          );
+          this.listBox.append(this.createFileRow(file));
         }
       }
       showEmptyState() {
@@ -2261,9 +2546,7 @@ var init_receive_page = __esm({
           margin_top: 24,
           margin_bottom: 24
         });
-        label.add_css_class(
-          "dim-label"
-        );
+        label.add_css_class("dim-label");
         row.set_child(label);
         this.listBox.append(row);
       }
@@ -2290,34 +2573,23 @@ var init_receive_page = __esm({
           label: file.name,
           xalign: 0
         });
-        name.add_css_class(
-          "file-name"
-        );
+        name.add_css_class("file-name");
         const details = new Gtk5.Label({
-          label: `${GLib4.format_size(file.size)} \u2022 ${file.mime}`,
+          label: `${GLib5.format_size(file.size)} \u2022 ${file.mime}`,
           xalign: 0
         });
-        details.add_css_class(
-          "dim-label"
-        );
-        details.add_css_class(
-          "caption"
-        );
+        details.add_css_class("dim-label");
+        details.add_css_class("caption");
         info.append(name);
         info.append(details);
         const openButton = new Gtk5.Button({
           label: "Open",
           icon_name: "document-open-symbolic"
         });
-        openButton.add_css_class(
-          "flat"
-        );
-        openButton.connect(
-          "clicked",
-          () => {
-            this.openFile(file.path);
-          }
-        );
+        openButton.add_css_class("flat");
+        openButton.connect("clicked", () => {
+          this.openFile(file.path);
+        });
         box.append(icon);
         box.append(info);
         box.append(openButton);
@@ -2326,21 +2598,12 @@ var init_receive_page = __esm({
       }
       openFile(path) {
         try {
-          const file = Gio4.File.new_for_path(path);
+          const file = Gio5.File.new_for_path(path);
           const uri = file.get_uri();
-          Gio4.AppInfo.launch_default_for_uri(
-            uri,
-            null
-          );
+          Gio5.AppInfo.launch_default_for_uri(uri, null);
         } catch (error) {
-          console.error(
-            "Failed to open file:",
-            error
-          );
-          this.showStatus(
-            "Could not open file",
-            true
-          );
+          console.error("Failed to open file:", error);
+          this.showStatus("Could not open file", true);
         }
       }
       getFileIcon(mime) {
@@ -2368,19 +2631,11 @@ var init_receive_page = __esm({
         if (!this.statusLabel) {
           return;
         }
-        this.statusLabel.set_label(
-          message
-        );
-        this.statusLabel.set_visible(
-          message.length > 0
-        );
-        this.statusLabel.remove_css_class(
-          "error"
-        );
+        this.statusLabel.set_label(message);
+        this.statusLabel.set_visible(message.length > 0);
+        this.statusLabel.remove_css_class("error");
         if (error) {
-          this.statusLabel.add_css_class(
-            "error"
-          );
+          this.statusLabel.add_css_class("error");
         }
       }
       // ============================================================
@@ -2395,6 +2650,10 @@ var init_receive_page = __esm({
           this.unsubscribeError();
           this.unsubscribeError = null;
         }
+        if (this.unsubscribeProgress) {
+          this.unsubscribeProgress();
+          this.unsubscribeProgress = null;
+        }
       }
     };
   }
@@ -2402,7 +2661,7 @@ var init_receive_page = __esm({
 
 // src/Pages/music-page.ts
 import Gtk6 from "gi://Gtk";
-import Gio5 from "gi://Gio";
+import Gio6 from "gi://Gio";
 import Gst from "gi://Gst?version=1.0";
 var MusicPage;
 var init_music_page = __esm({
@@ -2558,7 +2817,7 @@ var init_music_page = __esm({
           css_classes: ["suggested-action"]
         });
         this.loadbutton = new Gtk6.Button({
-          icon_name: "revert-symbolic",
+          icon_name: "xsi-emblem-music-symbolic",
           tooltip_text: "Load"
         });
         this.stopButton = new Gtk6.Button({
@@ -2782,7 +3041,7 @@ var init_music_page = __esm({
         );
         try {
           const file = await this.tcpClient.downloadMusic(song.id);
-          const uri = Gio5.File.new_for_path(file.path).get_uri();
+          const uri = Gio6.File.new_for_path(file.path).get_uri();
           this.player.set_state(Gst.State.NULL);
           this.player.set_property("uri", uri);
           const result = this.player.set_state(Gst.State.PLAYING);
@@ -3190,7 +3449,7 @@ var init_auth_service = __esm({
 });
 
 // src/Core/settings-store.ts
-import Gio6 from "gi://Gio?version=2.0";
+import Gio7 from "gi://Gio?version=2.0";
 var SettingsStore;
 var init_settings_store = __esm({
   "src/Core/settings-store.ts"() {
@@ -3198,7 +3457,7 @@ var init_settings_store = __esm({
     SettingsStore = class {
       settings;
       constructor() {
-        this.settings = new Gio6.Settings({ schema_id: "com.nearby.sendme.app" });
+        this.settings = new Gio7.Settings({ schema_id: "com.nearby.sendme.app" });
       }
       get loginUser() {
         return this.settings.get_boolean("login-user");
@@ -3274,6 +3533,30 @@ var init_settings_store = __esm({
           downloadDir: this.downloadDir,
           lastPage: this.lastPage
         };
+      }
+      getPairedDevice() {
+        if (!this.settings.get_boolean("device-paired")) {
+          return null;
+        }
+        return {
+          id: this.settings.get_string("paired-device-id"),
+          name: this.settings.get_string("paired-device-name"),
+          ip: this.settings.get_string("paired-device-ip"),
+          os: "Android",
+          lastSeen: Date.now()
+        };
+      }
+      clearPair() {
+        this.settings.set_string("paired-device-id", "");
+        this.settings.set_string("paired-device-name", "");
+        this.settings.set_string("paired-device-ip", "");
+        this.settings.set_boolean("device-paired", false);
+      }
+      get pairedDevices() {
+        return this.settings.get_string("paired-devices");
+      }
+      set pairedDevices(value) {
+        this.settings.set_string("paired-devices", value);
       }
     };
   }
@@ -3391,8 +3674,8 @@ var init_CacheManager = __esm({
 });
 
 // src/Services/ApiClientBase.ts
-import GLib5 from "gi://GLib?version=2.0";
-import Gio7 from "gi://Gio?version=2.0";
+import GLib6 from "gi://GLib?version=2.0";
+import Gio8 from "gi://Gio?version=2.0";
 import Soup from "gi://Soup?version=3.0";
 var HttpError, cacheManager, ApiClientBase;
 var init_ApiClientBase = __esm({
@@ -3483,7 +3766,7 @@ var init_ApiClientBase = __esm({
           message.request_headers.append("User-Agent", "MyApp/1.0");
           this.session.send_and_read_async(
             message,
-            GLib5.PRIORITY_DEFAULT,
+            GLib6.PRIORITY_DEFAULT,
             null,
             (_session, result) => {
               try {
@@ -3513,7 +3796,7 @@ var init_ApiClientBase = __esm({
                     resolve();
                     return;
                   }
-                  GLib5.timeout_add(GLib5.PRIORITY_DEFAULT, 300, () => {
+                  GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, 300, () => {
                     const cookieToken = this.getXsrfTokenFromCookieJar();
                     if (cookieToken) {
                       this.xsrfToken = cookieToken;
@@ -3523,7 +3806,7 @@ var init_ApiClientBase = __esm({
                       console.warn("\u26A0\uFE0F No XSRF token found");
                     }
                     resolve();
-                    return GLib5.SOURCE_REMOVE;
+                    return GLib6.SOURCE_REMOVE;
                   });
                 } else {
                   reject(new Error(`Failed to fetch CSRF: ${status}`));
@@ -3693,7 +3976,7 @@ var init_ApiClientBase = __esm({
           if (options.body instanceof Uint8Array) {
             message.set_request_body_from_bytes(
               "application/octet-stream",
-              new GLib5.Bytes(options.body)
+              new GLib6.Bytes(options.body)
             );
           } else {
             const json = JSON.stringify(options.body);
@@ -3701,7 +3984,7 @@ var init_ApiClientBase = __esm({
             const bytes2 = new TextEncoder().encode(json);
             message.set_request_body_from_bytes(
               "application/json",
-              new GLib5.Bytes(bytes2)
+              new GLib6.Bytes(bytes2)
             );
           }
         }
@@ -3796,7 +4079,7 @@ var init_ApiClientBase = __esm({
           }
           const jsonBody = JSON.stringify(body);
           const bytes = new TextEncoder().encode(jsonBody);
-          message.set_request_body_from_bytes("application/json", new GLib5.Bytes(bytes));
+          message.set_request_body_from_bytes("application/json", new GLib6.Bytes(bytes));
           const responseBytes = await this.sendAsync(message, this.timeoutMs);
           const status = message.get_status();
           const statusText = message.get_reason_phrase() ?? "";
@@ -3879,22 +4162,22 @@ var init_ApiClientBase = __esm({
       }
       async sendAsync(message, timeoutMs) {
         return await new Promise((resolve, reject) => {
-          const cancellable = new Gio7.Cancellable();
+          const cancellable = new Gio8.Cancellable();
           let finished = false;
-          const timeoutId = GLib5.timeout_add(GLib5.PRIORITY_DEFAULT, timeoutMs, () => {
+          const timeoutId = GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, timeoutMs, () => {
             if (!finished) {
               cancellable.cancel();
             }
-            return GLib5.SOURCE_REMOVE;
+            return GLib6.SOURCE_REMOVE;
           });
           this.session.send_and_read_async(
             message,
-            GLib5.PRIORITY_DEFAULT,
+            GLib6.PRIORITY_DEFAULT,
             cancellable,
             (_session, result) => {
               finished = true;
               if (timeoutId > 0) {
-                GLib5.source_remove(timeoutId);
+                GLib6.source_remove(timeoutId);
               }
               try {
                 const bytes = this.session.send_and_read_finish(result);
@@ -4169,7 +4452,7 @@ var init_urls = __esm({
 });
 
 // src/Core/discoveryService.ts
-import GLib6 from "gi://GLib";
+import GLib7 from "gi://GLib";
 import Notify2 from "gi://Notify";
 var DiscoveryService;
 var init_discoveryService = __esm({
@@ -4211,7 +4494,7 @@ var init_discoveryService = __esm({
       }
       listen() {
         if (!this.socket) return;
-        const source = this.socket.create_source(GLib6.IOCondition.IN, null);
+        const source = this.socket.create_source(GLib7.IOCondition.IN, null);
         source.set_callback(() => {
           try {
             if (!this.socket) {
@@ -4249,7 +4532,9 @@ var init_discoveryService = __esm({
               os: packet.os ?? "Android",
               lastSeen: Date.now()
             };
-            this.pairManager.setDevice(device);
+            if (this.pairManager.isPaired(device.id)) {
+              this.pairManager.updateDevice(device);
+            }
             this.notifyDeviceFound(device);
             this.reply(sender);
           } catch (e) {
@@ -4265,11 +4550,11 @@ var init_discoveryService = __esm({
         }
         const response = JSON.stringify({
           type: "SENDME_PC",
-          id: GLib6.get_host_name(),
-          name: GLib6.get_real_name(),
-          hostname: GLib6.get_host_name(),
-          username: GLib6.get_user_name(),
-          os: GLib6.get_os_info("PRETTY_NAME"),
+          id: GLib7.get_host_name(),
+          name: GLib7.get_real_name(),
+          hostname: GLib7.get_host_name(),
+          username: GLib7.get_user_name(),
+          os: GLib7.get_os_info("PRETTY_NAME"),
           version: "1.0"
         });
         const data = new TextEncoder().encode(response);
@@ -4288,14 +4573,14 @@ var init_discoveryService = __esm({
           let timeoutId = null;
           const callback = (device) => {
             if (timeoutId) {
-              GLib6.source_remove(timeoutId);
+              GLib7.source_remove(timeoutId);
               timeoutId = null;
             }
             this.removeDiscoveryCallback(callback);
             resolve(device);
           };
           this.addDiscoveryCallback(callback);
-          timeoutId = GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, timeout, () => {
+          timeoutId = GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, timeout, () => {
             timeoutId = null;
             this.removeDiscoveryCallback(callback);
             reject(new Error("Device discovery timeout"));
@@ -4346,14 +4631,16 @@ var init_setupWizard = __esm({
       window;
       stack;
       onComplete;
-      constructor(application, onComplete) {
+      constructor(parent, onComplete) {
         this.onComplete = onComplete;
         this.window = new Adw3.ApplicationWindow({
-          application,
-          title: "Welcome to SendMe",
+          application: parent.get_application(),
+          transient_for: parent,
           modal: true,
+          title: "Welcome to SendMe",
           default_width: 560,
-          default_height: 600
+          default_height: 600,
+          resizable: false
         });
         this.stack = new Gtk10.Stack({
           transition_type: Gtk10.StackTransitionType.SLIDE_LEFT_RIGHT,
@@ -4475,11 +4762,169 @@ var init_setupWizard = __esm({
   }
 });
 
+// src/Core/TrayIcon.ts
+import Gio9 from "gi://Gio?version=2.0";
+import GLib8 from "gi://GLib?version=2.0";
+var SNI_XML, MENU_XML, TrayIcon;
+var init_TrayIcon = __esm({
+  "src/Core/TrayIcon.ts"() {
+    "use strict";
+    SNI_XML = `
+<node><interface name="org.kde.StatusNotifierItem">
+  <property name="Category" type="s" access="read"/>
+  <property name="Id" type="s" access="read"/>
+  <property name="Title" type="s" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="WindowId" type="u" access="read"/>
+  <property name="IconName" type="s" access="read"/>
+  <property name="IconThemePath" type="s" access="read"/>
+  <property name="Menu" type="o" access="read"/>
+  <property name="ItemIsMenu" type="b" access="read"/>
+  <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+  <signal name="NewIcon"/>
+  <signal name="NewStatus"><arg type="s"/></signal>
+</interface></node>`;
+    MENU_XML = `
+<node><interface name="com.canonical.dbusmenu">
+  <method name="GetLayout">
+    <arg type="i" direction="in" name="parentId"/>
+    <arg type="i" direction="in" name="recursionDepth"/>
+    <arg type="as" direction="in" name="propertyNames"/>
+    <arg type="u" direction="out" name="revision"/>
+    <arg type="(ia{sv}av)" direction="out" name="layout"/>
+  </method>
+  <method name="Event">
+    <arg type="i" direction="in" name="id"/>
+    <arg type="s" direction="in" name="eventId"/>
+    <arg type="v" direction="in" name="data"/>
+    <arg type="u" direction="in" name="timestamp"/>
+  </method>
+  <method name="AboutToShow">
+    <arg type="i" direction="in" name="id"/>
+    <arg type="b" direction="out" name="needUpdate"/>
+  </method>
+  <property name="Version" type="u" access="read"/>
+  <property name="TextDirection" type="s" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <signal name="LayoutUpdated"><arg type="u" name="revision"/><arg type="i" name="parent"/></signal>
+</interface></node>`;
+    TrayIcon = class {
+      opts;
+      ownerId = 0;
+      sniExport = null;
+      menuExport = null;
+      items = [
+        { id: 1, label: "Open", action: () => this.opts.onOpen() },
+        { id: 2, label: "Refresh", action: () => this.opts.onRefresh() },
+        { id: 3, label: "Exit", action: () => this.opts.onExit() }
+      ];
+      constructor(opts) {
+        this.opts = opts;
+      }
+      start() {
+        const busName = `org.kde.StatusNotifierItem-sendme-${GLib8.random_int_range(1e3, 99999)}`;
+        this.ownerId = Gio9.bus_own_name(
+          Gio9.BusType.SESSION,
+          busName,
+          Gio9.BusNameOwnerFlags.NONE,
+          (connection) => this.exportObjects(connection),
+          (connection) => this.register(connection, busName),
+          () => console.warn("Tray: could not own bus name")
+        );
+      }
+      stop() {
+        this.sniExport?.unexport();
+        this.menuExport?.unexport();
+        if (this.ownerId) Gio9.bus_unown_name(this.ownerId);
+        this.ownerId = 0;
+      }
+      exportObjects(connection) {
+        const dir = GLib8.path_get_dirname(this.opts.iconPath);
+        const base = GLib8.path_get_basename(this.opts.iconPath).replace(/\.png$/i, "");
+        const sni = {
+          Category: "ApplicationStatus",
+          Id: "sendme",
+          Title: this.opts.title,
+          Status: "Active",
+          WindowId: 0,
+          IconName: base,
+          IconThemePath: dir,
+          Menu: "/MenuBar",
+          ItemIsMenu: false,
+          Activate: () => this.opts.onOpen(),
+          // left click
+          SecondaryActivate: () => {
+          },
+          ContextMenu: () => {
+          },
+          Scroll: () => {
+          }
+        };
+        const menu = {
+          Version: 3,
+          TextDirection: "ltr",
+          Status: "normal",
+          GetLayout: () => {
+            const children = this.items.map(
+              (i) => new GLib8.Variant("(ia{sv}av)", [
+                i.id,
+                {
+                  label: new GLib8.Variant("s", i.label),
+                  enabled: new GLib8.Variant("b", true),
+                  visible: new GLib8.Variant("b", true)
+                },
+                []
+              ])
+            );
+            return new GLib8.Variant("(u(ia{sv}av))", [
+              1,
+              [0, { "children-display": new GLib8.Variant("s", "submenu") }, children]
+            ]);
+          },
+          Event: (id, eventId) => {
+            if (eventId !== "clicked") return;
+            this.items.find((i) => i.id === id)?.action();
+          },
+          AboutToShow: () => false
+        };
+        this.sniExport = Gio9.DBusExportedObject.wrapJSObject(SNI_XML, sni);
+        this.sniExport.export(connection, "/StatusNotifierItem");
+        this.menuExport = Gio9.DBusExportedObject.wrapJSObject(MENU_XML, menu);
+        this.menuExport.export(connection, "/MenuBar");
+      }
+      register(connection, busName) {
+        connection.call(
+          "org.kde.StatusNotifierWatcher",
+          "/StatusNotifierWatcher",
+          "org.kde.StatusNotifierWatcher",
+          "RegisterStatusNotifierItem",
+          new GLib8.Variant("(s)", [busName]),
+          null,
+          Gio9.DBusCallFlags.NONE,
+          -1,
+          null,
+          (source, result) => {
+            try {
+              source.call_finish(result);
+              console.log("Tray icon registered");
+            } catch (e) {
+              console.warn("No StatusNotifierWatcher (tray unsupported):", e);
+            }
+          }
+        );
+      }
+    };
+  }
+});
+
 // src/main.ts
 import Gtk11 from "gi://Gtk?version=4.0";
 import Adw4 from "gi://Adw?version=1";
-import Gio8 from "gi://Gio?version=2.0";
-import GLib7 from "gi://GLib?version=2.0";
+import Gio10 from "gi://Gio?version=2.0";
+import GLib9 from "gi://GLib?version=2.0";
 import Gdk2 from "gi://Gdk?version=4.0";
 var require_main = __commonJS({
   "src/main.ts"() {
@@ -4499,6 +4944,8 @@ var require_main = __commonJS({
     init_PairManager();
     init_TcpClient();
     init_setupWizard();
+    init_TrayIcon();
+    init_paths();
     Adw4.init();
     var SendMeApp = class {
       app;
@@ -4516,14 +4963,15 @@ var require_main = __commonJS({
       isShowingMainUI = false;
       discoveryCallback = null;
       tcpClient = null;
+      tray = null;
       constructor() {
-        this.pairManager = new PairManager();
+        this.settingsStore = new SettingsStore();
+        this.pairManager = new PairManager(this.settingsStore);
         this.discoveryService = new DiscoveryService(this.pairManager);
         this.app = new Adw4.Application({
           application_id: "com.nearby.sendme.app",
-          flags: Gio8.ApplicationFlags.FLAGS_NONE
+          flags: Gio10.ApplicationFlags.FLAGS_NONE
         });
-        this.settingsStore = new SettingsStore();
         this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
           getAccessToken: () => this.settingsStore.accessToken,
           getRefreshToken: () => this.settingsStore.refreshToken,
@@ -4537,10 +4985,36 @@ var require_main = __commonJS({
         this.loadCss();
         this.app.connect("activate", () => this.onActivate());
       }
+      setupTray() {
+        this.tray = new TrayIcon({
+          iconPath: assetPath("SendmeApp.png"),
+          title: "SendMe",
+          onOpen: () => this.showWindow(),
+          onRefresh: () => this.refresh(),
+          onExit: () => this.exitApp()
+        });
+        this.tray.start();
+        this.app.hold();
+        this.mainWindow?.set_hide_on_close(true);
+      }
+      showWindow() {
+        if (!this.mainWindow) return;
+        this.mainWindow.unminimize();
+        this.mainWindow.present();
+      }
+      refresh() {
+        print("Tray: refresh requested");
+      }
+      exitApp() {
+        this.tray?.stop();
+        this.cleanup();
+        this.app.release();
+        this.app.quit();
+      }
       loadCss() {
         try {
           const cssProvider = new Gtk11.CssProvider();
-          const cssFile = Gio8.File.new_for_path("style.css");
+          const cssFile = Gio10.File.new_for_path("style.css");
           if (cssFile.query_exists(null)) {
             const [success, cssData] = cssFile.load_contents(null);
             if (success) {
@@ -4621,13 +5095,13 @@ var require_main = __commonJS({
           this.isLoginShown = false;
           if (this.authService.isLoggedIn()) {
             print("Login successful, proceeding...");
-            GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 100, () => {
+            GLib9.timeout_add(GLib9.PRIORITY_DEFAULT, 100, () => {
               this.startDiscovery();
               return false;
             });
           } else {
             print("Login cancelled/failed");
-            GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 500, () => {
+            GLib9.timeout_add(GLib9.PRIORITY_DEFAULT, 500, () => {
               this.showLogin(this.mainWindow);
               return false;
             });
@@ -4638,22 +5112,13 @@ var require_main = __commonJS({
       }
       startDiscovery() {
         print("Starting discovery...");
-        const existingDevice = this.pairManager.getDevice();
-        if (existingDevice) {
-          print(`Existing device found: ${existingDevice.ip}`);
-          this.isPair = true;
-          this.startTcpClient(existingDevice);
-          this.showMainUI();
-          return;
-        }
         this.isPair = false;
         this.isShowingMainUI = false;
-        this.discoveryService.start();
         this.showWaitingForDevice();
+        this.discoveryService.start();
       }
       showWaitingForDevice() {
         if (!this.mainWindow) {
-          print("Main window is null, cannot show waiting");
           return;
         }
         this.mainWindow.set_content(null);
@@ -4698,9 +5163,53 @@ var require_main = __commonJS({
         });
         buttonBox.append(retryButton);
         buttonBox.append(manualButton);
+        const devicesBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
+          spacing: 12,
+          margin_top: 24,
+          hexpand: true
+        });
+        const devicesTitle = new Gtk11.Label({
+          label: "Previously Paired Devices",
+          xalign: 0,
+          css_classes: ["title-3"]
+        });
+        devicesBox.append(devicesTitle);
+        const devices = this.pairManager.getDevices();
+        if (devices.length === 0) {
+          devicesBox.append(
+            new Gtk11.Label({
+              label: "No paired devices yet.",
+              css_classes: ["dim-label"]
+            })
+          );
+        }
+        for (const device of devices) {
+          const row = new Adw4.ActionRow({
+            title: device.name,
+            subtitle: `${device.os} \u2022 ${device.ip}`
+          });
+          row.add_prefix(
+            new Gtk11.Image({
+              icon_name: "phone-symbolic",
+              pixel_size: 24
+            })
+          );
+          const connectButton = new Gtk11.Button({
+            label: "Connect",
+            valign: Gtk11.Align.CENTER,
+            css_classes: ["suggested-action", "pill"]
+          });
+          connectButton.connect("clicked", () => {
+            this.connectToDevice(device);
+          });
+          row.add_suffix(connectButton);
+          devicesBox.append(row);
+        }
         mainBox.append(statusPage);
         mainBox.append(spinner);
         mainBox.append(buttonBox);
+        mainBox.append(devicesBox);
         this.currentContent = mainBox;
         this.mainWindow.set_content(mainBox);
         this.mainWindow.present();
@@ -4714,21 +5223,58 @@ var require_main = __commonJS({
             return;
           }
           print(`Device found: ${device.name} ${device.ip}`);
-          this.isPair = true;
-          this.startTcpClient(device);
-          if (this.discoveryCallback) {
-            this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
-            this.discoveryCallback = null;
+          const isKnownDevice = this.pairManager.isPaired(device.id);
+          if (isKnownDevice) {
+            this.pairManager.updateDevice(device);
+            this.connectToDiscoveredDevice(device);
+            return;
           }
-          GLib7.idle_add(GLib7.PRIORITY_DEFAULT, () => {
-            if (this.isShowingMainUI) {
-              return false;
+          const dialog = new Adw4.AlertDialog({
+            heading: "New device found",
+            body: `Allow "${device.name}" (${device.ip}) to pair with SendMe?`
+          });
+          dialog.add_response("reject", "Reject");
+          dialog.add_response("approve", "Approve");
+          dialog.set_response_appearance(
+            "approve",
+            Adw4.ResponseAppearance.SUGGESTED
+          );
+          dialog.set_default_response("approve");
+          dialog.set_close_response("reject");
+          dialog.choose(this.mainWindow, null, (source, result) => {
+            const response = dialog.choose_finish(result);
+            if (response !== "approve") {
+              print(`Pairing rejected: ${device.name}`);
+              return;
             }
-            this.showMainUI();
-            return false;
+            this.pairManager.addDevice(device);
+            print(`Device approved and paired: ${device.name}`);
+            this.connectToDiscoveredDevice(device);
           });
         };
         this.discoveryService.addDiscoveryCallback(this.discoveryCallback);
+      }
+      connectToDiscoveredDevice(device) {
+        this.isPair = true;
+        this.pairManager.setActiveDevice(device);
+        this.startTcpClient(device);
+        if (this.discoveryCallback) {
+          this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+          this.discoveryCallback = null;
+        }
+        GLib9.idle_add(GLib9.PRIORITY_DEFAULT, () => {
+          if (!this.isShowingMainUI) {
+            this.showMainUI();
+          }
+          return GLib9.SOURCE_REMOVE;
+        });
+      }
+      connectToDevice(device) {
+        print(`Connecting to ${device.name} (${device.ip})`);
+        this.pairManager.setActiveDevice(device);
+        this.isPair = true;
+        this.startTcpClient(device);
+        this.showMainUI();
       }
       showManualEntryDialog() {
         if (!this.mainWindow) return;
@@ -4784,7 +5330,8 @@ var require_main = __commonJS({
             os: "Android",
             lastSeen: Date.now()
           };
-          this.pairManager.setDevice(device);
+          this.pairManager.addDevice(device);
+          this.pairManager.setActiveDevice(device);
           dialog.close();
           this.isPair = true;
           if (!this.isShowingMainUI) {
@@ -4872,6 +5419,10 @@ var require_main = __commonJS({
         this.musicPage = new MusicPage(this.tcpClient);
         const musicWidget = this.musicPage.createMusicPage();
         viewStack.add_titled(musicWidget, "music", "Music");
+        const musicPageObj = viewStack.get_page(musicWidget);
+        if (musicPageObj) {
+          musicPageObj.set_icon_name("music-artist-symbolic");
+        }
         const cameraPage = new CameraPage().createCameraPage();
         viewStack.add_titled(cameraPage, "camera", "Camera");
         const cameraPageObj = viewStack.get_page(cameraPage);
@@ -4904,26 +5455,26 @@ var require_main = __commonJS({
         print("Main UI presented");
       }
       onActivate() {
-        print("App activated");
         this.mainWindow = new Adw4.ApplicationWindow({
           application: this.app,
           title: "SendMe",
-          default_width: 480,
-          default_height: 800
+          default_width: 1280,
+          default_height: 720
         });
-        this.startDiscovery();
-        const settings = new Gio8.Settings({
+        const settings = new Gio10.Settings({
           schema_id: "com.nearby.sendme.app"
         });
-        this.mainWindow.present();
         if (!settings.get_boolean("setup-completed")) {
-          const wizard = new SetupWizard(this.app, () => {
+          const wizard = new SetupWizard(this.mainWindow, () => {
+            settings.set_boolean("setup-completed", true);
             this.startDiscovery();
           });
           wizard.present();
         } else {
           this.startDiscovery();
+          this.mainWindow.present();
         }
+        this.setupTray();
       }
       cleanup() {
         if (this.sendPage) {

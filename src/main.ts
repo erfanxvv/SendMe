@@ -19,7 +19,8 @@ import { DiscoveryService } from "./Core/discoveryService";
 import { PairedDevice, PairManager } from "./Core/PairManager";
 import { TcpClient } from "./Core/TcpClient";
 import { SetupWizard } from "./Pages/setupWizard";
-
+import { TrayIcon } from "./Core/TrayIcon";
+import { assetPath } from "./Core/paths";
 Adw.init();
 
 class SendMeApp {
@@ -38,18 +39,20 @@ class SendMeApp {
   private isShowingMainUI = false;
   private discoveryCallback: ((device: PairedDevice) => void) | null = null;
   private tcpClient: TcpClient | null = null;
+  private tray: TrayIcon | null = null;
 
   constructor() {
     // Initialize PairManager and DiscoveryService
-    this.pairManager = new PairManager();
+    this.settingsStore = new SettingsStore();
+
+    this.pairManager = new PairManager(this.settingsStore);
+
     this.discoveryService = new DiscoveryService(this.pairManager);
 
     this.app = new Adw.Application({
       application_id: "com.nearby.sendme.app",
       flags: Gio.ApplicationFlags.FLAGS_NONE,
     });
-
-    this.settingsStore = new SettingsStore();
 
     this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
       getAccessToken: () => this.settingsStore.accessToken,
@@ -68,6 +71,39 @@ class SendMeApp {
     this.loadCss();
 
     this.app.connect("activate", () => this.onActivate());
+  }
+
+  private setupTray(): void {
+    this.tray = new TrayIcon({
+      iconPath: assetPath("SendmeApp.png"),
+      title: "SendMe",
+      onOpen: () => this.showWindow(),
+      onRefresh: () => this.refresh(),
+      onExit: () => this.exitApp(),
+    });
+    this.tray.start();
+
+    // Keep the app alive when the window is closed/hidden.
+    this.app.hold();
+    this.mainWindow?.set_hide_on_close(true);
+  }
+
+  private showWindow(): void {
+    if (!this.mainWindow) return;
+    this.mainWindow.unminimize();
+    this.mainWindow.present();
+  }
+
+  private refresh(): void {
+    // TODO: implement your refresh logic here
+    print("Tray: refresh requested");
+  }
+
+  private exitApp(): void {
+    this.tray?.stop();
+    this.cleanup();
+    this.app.release();
+    this.app.quit();
   }
 
   private loadCss(): void {
@@ -189,29 +225,15 @@ class SendMeApp {
   private startDiscovery(): void {
     print("Starting discovery...");
 
-    // Already paired -> don't start another waiting cycle
-    const existingDevice = this.pairManager.getDevice();
-
-    if (existingDevice) {
-      print(`Existing device found: ${existingDevice.ip}`);
-
-      this.isPair = true;
-      this.startTcpClient(existingDevice);
-      this.showMainUI();
-
-      return;
-    }
-
     this.isPair = false;
     this.isShowingMainUI = false;
 
-    this.discoveryService.start();
     this.showWaitingForDevice();
+    this.discoveryService.start();
   }
 
   private showWaitingForDevice(): void {
     if (!this.mainWindow) {
-      print("Main window is null, cannot show waiting");
       return;
     }
 
@@ -273,10 +295,65 @@ class SendMeApp {
     buttonBox.append(retryButton);
     buttonBox.append(manualButton);
 
+    const devicesBox = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 12,
+      margin_top: 24,
+      hexpand: true,
+    });
+
+    const devicesTitle = new Gtk.Label({
+      label: "Previously Paired Devices",
+      xalign: 0,
+      css_classes: ["title-3"],
+    });
+
+    devicesBox.append(devicesTitle);
+
+    const devices = this.pairManager.getDevices();
+
+    if (devices.length === 0) {
+      devicesBox.append(
+        new Gtk.Label({
+          label: "No paired devices yet.",
+          css_classes: ["dim-label"],
+        }),
+      );
+    }
+
+    for (const device of devices) {
+      const row = new Adw.ActionRow({
+        title: device.name,
+        subtitle: `${device.os} • ${device.ip}`,
+      });
+
+      row.add_prefix(
+        new Gtk.Image({
+          icon_name: "phone-symbolic",
+          pixel_size: 24,
+        }),
+      );
+
+      const connectButton = new Gtk.Button({
+        label: "Connect",
+        valign: Gtk.Align.CENTER,
+        css_classes: ["suggested-action", "pill"],
+      });
+
+      connectButton.connect("clicked", () => {
+        this.connectToDevice(device);
+      });
+
+      row.add_suffix(connectButton);
+
+      devicesBox.append(row);
+    }
+
     // Add everything to main box
     mainBox.append(statusPage);
     mainBox.append(spinner);
     mainBox.append(buttonBox);
+    mainBox.append(devicesBox);
 
     // Set content
     this.currentContent = mainBox;
@@ -299,28 +376,81 @@ class SendMeApp {
 
       print(`Device found: ${device.name} ${device.ip}`);
 
-      // IMPORTANT: mark paired BEFORE switching UI
-      this.isPair = true;
-      this.startTcpClient(device);
-      // Remove callback immediately
-      if (this.discoveryCallback) {
-        this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+      const isKnownDevice = this.pairManager.isPaired(device.id);
 
-        this.discoveryCallback = null;
+      if (isKnownDevice) {
+        // Update saved device information
+        this.pairManager.updateDevice(device);
+
+        // Known device: connect automatically
+        this.connectToDiscoveredDevice(device);
+        return;
       }
 
-      GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-        if (this.isShowingMainUI) {
-          return false;
+      // New device: ask for approval
+      const dialog = new Adw.AlertDialog({
+        heading: "New device found",
+        body: `Allow "${device.name}" (${device.ip}) to pair with SendMe?`,
+      });
+
+      dialog.add_response("reject", "Reject");
+      dialog.add_response("approve", "Approve");
+      dialog.set_response_appearance(
+        "approve",
+        Adw.ResponseAppearance.SUGGESTED,
+      );
+
+      dialog.set_default_response("approve");
+      dialog.set_close_response("reject");
+
+      dialog.choose(this.mainWindow, null, (source, result) => {
+        const response = dialog.choose_finish(result);
+
+        if (response !== "approve") {
+          print(`Pairing rejected: ${device.name}`);
+          return;
         }
 
-        this.showMainUI();
+        // Save only after user approval
+        this.pairManager.addDevice(device);
 
-        return false;
+        print(`Device approved and paired: ${device.name}`);
+
+        this.connectToDiscoveredDevice(device);
       });
     };
 
     this.discoveryService.addDiscoveryCallback(this.discoveryCallback);
+  }
+
+  private connectToDiscoveredDevice(device: PairedDevice): void {
+    this.isPair = true;
+
+    this.pairManager.setActiveDevice(device);
+    this.startTcpClient(device);
+
+    if (this.discoveryCallback) {
+      this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
+      this.discoveryCallback = null;
+    }
+
+    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+      if (!this.isShowingMainUI) {
+        this.showMainUI();
+      }
+
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+
+  private connectToDevice(device: PairedDevice): void {
+    print(`Connecting to ${device.name} (${device.ip})`);
+
+    this.pairManager.setActiveDevice(device);
+
+    this.isPair = true;
+    this.startTcpClient(device);
+    this.showMainUI();
   }
 
   private showManualEntryDialog(): void {
@@ -387,7 +517,8 @@ class SendMeApp {
         lastSeen: Date.now(),
       };
 
-      this.pairManager.setDevice(device);
+      this.pairManager.addDevice(device);
+      this.pairManager.setActiveDevice(device);
       dialog.close();
 
       this.isPair = true;
@@ -499,9 +630,17 @@ class SendMeApp {
     const musicWidget = this.musicPage.createMusicPage();
 
     viewStack.add_titled(musicWidget, "music", "Music");
+    const musicPageObj = viewStack.get_page(musicWidget);
+    if (musicPageObj) {
+      musicPageObj.set_icon_name("music-artist-symbolic");
+    }
+
+   
 
     const cameraPage = new CameraPage().createCameraPage();
+
     viewStack.add_titled(cameraPage, "camera", "Camera");
+
     const cameraPageObj = viewStack.get_page(cameraPage);
     if (cameraPageObj) {
       cameraPageObj.set_icon_name("camera-photo-symbolic");
@@ -540,34 +679,30 @@ class SendMeApp {
   }
 
   private onActivate() {
-  
+    this.mainWindow = new Adw.ApplicationWindow({
+      application: this.app,
+      title: "SendMe",
+      default_width: 1280,
+      default_height: 720,
+    });
 
-  this.mainWindow = new Adw.ApplicationWindow({
-    application: this.app,
-    title: "SendMe",
-    default_width: 480,
-    default_height: 800,
-  });
+    const settings = new Gio.Settings({
+      schema_id: "com.nearby.sendme.app",
+    });
 
-  const settings = new Gio.Settings({
-    schema_id: "com.nearby.sendme.app",
-  });
-
-  if (!settings.get_boolean("setup-completed")) {
-    const wizard = new SetupWizard(
-      this.mainWindow,
-      () => {
+    if (!settings.get_boolean("setup-completed")) {
+      const wizard = new SetupWizard(this.mainWindow, () => {
         settings.set_boolean("setup-completed", true);
         this.startDiscovery();
-      }
-    );
+      });
 
-    wizard.present();
-  } else {
-    this.startDiscovery();
-    this.mainWindow.present();
+      wizard.present();
+    } else {
+      this.startDiscovery();
+      this.mainWindow.present();
+    }
+    this.setupTray();
   }
-}
 
   private cleanup(): void {
     if (this.sendPage) {

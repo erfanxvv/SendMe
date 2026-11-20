@@ -118,8 +118,9 @@ export class DiscoveryService {
           lastSeen: Date.now(),
         };
 
-        this.pairManager.setDevice(device);
-
+        if (this.pairManager.isPaired(device.id)) {
+          this.pairManager.updateDevice(device);
+        }
         /*
          * IMPORTANT:
          * notify the UI / waitForDevice().

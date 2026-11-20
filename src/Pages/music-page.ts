@@ -205,7 +205,7 @@ export class MusicPage {
 
 
       this.loadbutton = new Gtk.Button({
-      icon_name: "revert-symbolic",
+      icon_name: "xsi-emblem-music-symbolic",
       tooltip_text: "Load",
      
     });

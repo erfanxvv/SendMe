@@ -2,10 +2,10 @@ import Gtk from "gi://Gtk?version=4.0";
 import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib";
 import Gdk from "gi://Gdk";
-import { TcpClient } from "../Core/TcpClient";
+import { TcpClient ,TransferProgress } from "../Core/TcpClient";
 import { PairManager } from "../Core/PairManager";
 import { DiscoveryService } from "../Core/discoveryService";
-
+ 
 export class SendPage {
   private pairManager: PairManager;
   private tcpClient: TcpClient | null = null;
@@ -565,94 +565,80 @@ export class SendPage {
   }
 
   private async sendFiles(): Promise<void> {
-    if (this.selectedFiles.length === 0) {
-      this.showStatus("No files selected", true);
-      return;
-    }
+  if (this.selectedFiles.length === 0) {
+    this.showStatus("No files selected", true);
+    return;
+  }
 
-    // Initialize TCP client with the paired device
-    const device = this.pairManager.getDevice();
-    if (!device) {
-      this.showStatus("No device connected. Please wait for discovery.", true);
-      return;
-    }
+  const device = this.pairManager.getDevice();
 
-    if (!this.tcpClient) {
-      this.tcpClient = new TcpClient(device);
-    }
+  if (!device) {
+    this.showStatus("No device connected", true);
+    return;
+  }
 
-    // Disable send button during transfer
-    if (this.sendButton) {
-      this.sendButton.set_sensitive(false);
-      this.sendButton.set_label("Sending...");
-    }
+  if (!this.tcpClient) {
+    this.tcpClient = new TcpClient(device);
+  }
 
-    // Show progress
+  // Always update the device in case pairing changed.
+  this.tcpClient.setDevice(device);
+
+  const filesToSend = [...this.selectedFiles];
+
+  if (this.sendButton) {
+    this.sendButton.set_sensitive(false);
+    this.sendButton.set_label("Sending...");
+  }
+
+  if (this.progressBar) {
+    this.progressBar.set_visible(true);
+    this.progressBar.set_fraction(0);
+    this.progressBar.set_text("Connecting...");
+  }
+
+  try {
+    this.showStatus("Connecting to Android...", false);
+
+    await this.tcpClient.sendFiles(
+      filesToSend,
+      (progress) => {
+        this.updateTransferProgress(progress);
+      }
+    );
+
     if (this.progressBar) {
-      this.progressBar.set_visible(true);
-      this.progressBar.set_fraction(0.0);
-      this.progressBar.set_text("Connecting...");
+      this.progressBar.set_fraction(1);
+      this.progressBar.set_text("Complete");
     }
 
-    try {
-      this.showStatus("Sending files...", false);
+    this.showStatus("Files sent successfully!", false);
 
-      // Progress simulation
-      const progressInterval = setInterval(() => {
-        if (this.progressBar) {
-          const current = this.progressBar.get_fraction();
-          const increment = (0.1 + Math.random() * 0.2) / (this.selectedFiles.length + 1);
-          const newValue = Math.min(current + increment, 0.95);
-          this.progressBar.set_fraction(newValue);
-          this.progressBar.set_text(`${Math.round(newValue * 100)}%`);
-        }
-      }, 500);
+    this.selectedFiles = [];
+    this.updateFileList();
 
-      // Send files
-      await this.tcpClient.sendFiles(this.selectedFiles);
+  } catch (error) {
+    console.error("Error sending files:", error);
 
-      // Clear progress interval
-      clearInterval(progressInterval);
+    const message =
+      error instanceof Error ? error.message : String(error);
 
-      // Complete progress
-      if (this.progressBar) {
-        this.progressBar.set_fraction(1.0);
-        this.progressBar.set_text("Complete!");
-      }
+    this.showStatus(`Transfer failed: ${message}`, true);
 
-      this.showStatus("✅ Files sent successfully!", false);
+  } finally {
+    if (this.sendButton) {
+      this.sendButton.set_sensitive(this.selectedFiles.length > 0);
+      this.sendButton.set_label("Send Files");
+    }
 
-      // Clear files after successful send
-      setTimeout(() => {
-        this.clearFiles();
-        if (this.progressBar) {
-          this.progressBar.set_visible(false);
-          this.progressBar.set_fraction(0.0);
-        }
-        if (this.sendButton) {
-          this.sendButton.set_sensitive(true);
-          this.sendButton.set_label("Send Files");
-        }
-        this.showStatus("", false);
-      }, 2000);
-
-    } catch (error) {
-      console.error("Error sending files:", error);
-      
-      if (this.progressBar) {
+    if (this.progressBar) {
+      if (this.selectedFiles.length === 0) {
         this.progressBar.set_visible(false);
-        this.progressBar.set_fraction(0.0);
-      }
-      
-      this.showStatus(`❌ Error: ${error}`, true);
-      
-      if (this.sendButton) {
-        this.sendButton.set_sensitive(true);
-        this.sendButton.set_label("Send Files");
+        this.progressBar.set_fraction(0);
       }
     }
   }
-
+}
   private getFileIcon(file: Gio.File): string {
     try {
       const info = file.query_info(
@@ -715,6 +701,25 @@ export class SendPage {
       this.statusLabel.add_css_class("dim-label");
     }
   }
+
+  private updateTransferProgress(progress: TransferProgress): void {
+  if (this.progressBar) {
+    this.progressBar.set_visible(true);
+    this.progressBar.set_fraction(progress.percent / 100);
+    this.progressBar.set_text(`${progress.percent.toFixed(1)}%`);
+  }
+
+  const sent = this.formatSize(progress.totalSent);
+  const total = this.formatSize(progress.totalSize);
+  const speed = `${this.formatSize(progress.speed)}/s`;
+
+  this.showStatus(
+    `Sending ${progress.fileName} · ` +
+    `File ${progress.fileIndex}/${progress.fileCount} · ` +
+    `${sent} / ${total} · ${speed}`,
+    false
+  );
+}
 
   // Cleanup method
   public cleanup(): void {
