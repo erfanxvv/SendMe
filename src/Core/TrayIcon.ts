@@ -70,7 +70,7 @@ export class TrayIcon {
   }
 
   public start(): void {
-    const busName = `org.kde.StatusNotifierItem-sendme-${GLib.random_int_range(1000, 99999)}`;
+    const busName = "com.nearby.sendme.app.Tray";
 
     this.ownerId = Gio.bus_own_name(
       Gio.BusType.SESSION,

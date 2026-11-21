@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=SendMe
+Comment=Send files between Android and Linux
+Exec=com.nearby.sendme.app
+Icon=com.nearby.sendme.app
+Terminal=false
+Type=Application
+Categories=Network;Utility;
+StartupNotify=true

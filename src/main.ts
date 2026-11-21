@@ -21,6 +21,7 @@ import { TcpClient } from "./Core/TcpClient";
 import { SetupWizard } from "./Pages/setupWizard";
 import { TrayIcon } from "./Core/TrayIcon";
 import { assetPath } from "./Core/paths";
+import Notify from "gi://Notify";
 Adw.init();
 
 class SendMeApp {
@@ -618,7 +619,10 @@ class SendMeApp {
       smsPageObj.set_icon_name("chat-message-new-symbolic");
     }
 
-    const phonePage = new PhonePage(this.mainWindow).createPhonePage();
+    const phonePage = new PhonePage(
+      this.mainWindow,
+      this.tcpClient!,
+    ).createPhonePage();
     viewStack.add_titled(phonePage, "phone", "Phone");
     const phonePageObj = viewStack.get_page(phonePage);
     if (phonePageObj) {
@@ -634,8 +638,6 @@ class SendMeApp {
     if (musicPageObj) {
       musicPageObj.set_icon_name("music-artist-symbolic");
     }
-
-   
 
     const cameraPage = new CameraPage().createCameraPage();
 
@@ -731,8 +733,32 @@ class SendMeApp {
 
     // Start receiving immediately
     this.tcpClient.startFileServer();
+    this.SetupEventAndroid();
 
     print("TCP file server started");
+  }
+
+  private SetupEventAndroid(): void {
+    Notify.init("SendMe");
+
+    this.tcpClient!.onDeviceEvent((event) => {
+      console.log("PHONE EVENT:", event.event, event.data);
+
+      if (event.event === "INCOMING_CALL") {
+        const name = String(event.data.name ?? "Unknown caller");
+        const number = String(event.data.number ?? "");
+
+        const notification = Notify.Notification.new(
+          "Incoming call",
+          `${name}\n${number}`,
+          null,
+        );
+
+        notification.show();
+
+        console.log("Incoming call:", name, number);
+      }
+    });
   }
 }
 

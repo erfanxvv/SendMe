@@ -240,10 +240,12 @@ var init_phone_page = __esm({
     init_adw_12();
     init_call();
     PhonePage = class {
-      constructor(parentWindow) {
+      constructor(parentWindow, tcpClient) {
         this.parentWindow = parentWindow;
+        this.tcpClient = tcpClient;
       }
       parentWindow;
+      tcpClient;
       createPhonePage() {
         const page = new adw_1_default2.PreferencesPage();
         const dialerGroup = new adw_1_default2.PreferencesGroup({
@@ -262,46 +264,144 @@ var init_phone_page = __esm({
           if (!phoneNumber) {
             return;
           }
-          const dialog = new CallDialog(this.parentWindow, phoneNumber);
+          const dialog = new CallDialog(
+            this.parentWindow,
+            phoneNumber
+          );
           dialog.present();
         });
         numberRow.add_suffix(callButton);
         dialerGroup.add(numberRow);
         const historyGroup = new adw_1_default2.PreferencesGroup({
-          title: "Call History"
+          title: "Recent Calls"
         });
-        const call1 = new adw_1_default2.ActionRow({
-          title: "Reza",
-          subtitle: "Incoming \u2022 Today, 11:30 AM"
+        const loadingRow = new adw_1_default2.ActionRow({
+          title: "Loading recent calls\u2026"
         });
-        const iconCall1 = new Gtk2.Image({
-          icon_name: "call-incoming-symbolic",
-          css_classes: ["success"]
+        const spinner = new Gtk2.Spinner({
+          spinning: true,
+          valign: Gtk2.Align.CENTER
         });
-        call1.add_prefix(iconCall1);
-        const call2 = new adw_1_default2.ActionRow({
-          title: "0987654321",
-          subtitle: "Missed \u2022 Yesterday"
-        });
-        const iconCall2 = new Gtk2.Image({
-          icon_name: "call-missed-symbolic",
-          css_classes: ["error"]
-        });
-        call2.add_prefix(iconCall2);
-        const call3 = new adw_1_default2.ActionRow({
-          title: "Sarah",
-          subtitle: "Outgoing \u2022 2 days ago"
-        });
-        const iconCall3 = new Gtk2.Image({
-          icon_name: "call-outgoing-symbolic"
-        });
-        call3.add_prefix(iconCall3);
-        historyGroup.add(call1);
-        historyGroup.add(call2);
-        historyGroup.add(call3);
+        loadingRow.add_suffix(spinner);
+        historyGroup.add(loadingRow);
         page.add(dialerGroup);
         page.add(historyGroup);
+        this.loadRecentCalls(historyGroup, loadingRow);
         return page;
+      }
+      // -------------------------
+      // Load Recent Calls
+      // -------------------------
+      async loadRecentCalls(group, loadingRow) {
+        try {
+          const recents = await this.tcpClient.PhoneRecent();
+          group.remove(loadingRow);
+          if (!recents || recents.length === 0) {
+            group.add(
+              new adw_1_default2.ActionRow({
+                title: "No recent calls",
+                subtitle: "Your call history is empty."
+              })
+            );
+            return;
+          }
+          for (const call of recents) {
+            group.add(this.createCallRow(call));
+          }
+        } catch (error) {
+          group.remove(loadingRow);
+          group.add(
+            new adw_1_default2.ActionRow({
+              title: "Failed to load call history",
+              subtitle: String(error)
+            })
+          );
+          console.error("Phone history error:", error);
+        }
+      }
+      // -------------------------
+      // Create Call Row
+      // -------------------------
+      createCallRow(call) {
+        const status = this.getCallStatus(call.status);
+        const row = new adw_1_default2.ActionRow({
+          title: call.who && call.who !== "Unknown" ? call.who : call.phonenumber || "Unknown caller",
+          subtitle: `${status.label} \u2022 ${this.formatDate(call.date)}`
+        });
+        const icon = new Gtk2.Image({
+          icon_name: status.icon,
+          css_classes: status.cssClass ? [status.cssClass] : []
+        });
+        row.add_prefix(icon);
+        return row;
+      }
+      // -------------------------
+      // Call Status
+      // -------------------------
+      getCallStatus(status) {
+        switch (status) {
+          case 1:
+            return {
+              label: "Missed",
+              icon: "call-missed-symbolic",
+              cssClass: "error"
+            };
+          case 2:
+            return {
+              label: "Incoming",
+              icon: "call-incoming-symbolic",
+              cssClass: "success"
+            };
+          case 3:
+            return {
+              label: "Outgoing",
+              icon: "call-outgoing-symbolic"
+            };
+          default:
+            return {
+              label: "Unknown",
+              icon: "call-start-symbolic"
+            };
+        }
+      }
+      // -------------------------
+      // Date Formatting
+      // -------------------------
+      formatDate(date) {
+        const callDate = new Date(date);
+        if (Number.isNaN(callDate.getTime())) {
+          return "Unknown date";
+        }
+        const now = /* @__PURE__ */ new Date();
+        const today = new Date(
+          now.getFullYear(),
+          now.getMonth(),
+          now.getDate()
+        );
+        const callDay = new Date(
+          callDate.getFullYear(),
+          callDate.getMonth(),
+          callDate.getDate()
+        );
+        const diffDays = Math.floor(
+          (today.getTime() - callDay.getTime()) / 864e5
+        );
+        const time = callDate.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+        if (diffDays === 0) {
+          return `Today, ${time}`;
+        }
+        if (diffDays === 1) {
+          return `Yesterday, ${time}`;
+        }
+        return callDate.toLocaleDateString([], {
+          day: "numeric",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
       }
     };
   }
@@ -480,12 +580,19 @@ var init_TcpClient = __esm({
       fileReceivedCallbacks = [];
       transferErrorCallbacks = [];
       fileManager;
+      sessionConnection = null;
+      sessionRunning = false;
+      sessionStarting = false;
+      deviceEventCallbacks = [];
       constructor(device) {
         if (device) {
           this.device = device;
         }
         this.fileManager = new FileManager();
         this.initializeNotifications();
+        if (this.device) {
+          this.startSession();
+        }
       }
       // ============================================================
       // INITIALIZATION
@@ -497,10 +604,132 @@ var init_TcpClient = __esm({
         }
       }
       setDevice(device) {
+        const changed = this.device?.ip !== device.ip;
         this.device = device;
+        if (changed && this.sessionConnection) {
+          try {
+            this.sessionConnection.close(null);
+          } catch {
+          }
+        }
+        if (!this.sessionRunning) {
+          this.startSession();
+        }
       }
       getDevice() {
         return this.device;
+      }
+      onDeviceEvent(callback) {
+        this.deviceEventCallbacks.push(callback);
+        return () => {
+          const index = this.deviceEventCallbacks.indexOf(callback);
+          if (index >= 0) {
+            this.deviceEventCallbacks.splice(index, 1);
+          }
+        };
+      }
+      emitDeviceEvent(event) {
+        for (const callback of [...this.deviceEventCallbacks]) {
+          try {
+            callback(event);
+          } catch (error) {
+            console.error("Device event callback error:", error);
+          }
+        }
+      }
+      // ============================================================
+      // BIDIRECTIONAL EVENT SESSION
+      // ============================================================
+      startSession() {
+        if (!this.device || this.sessionRunning) {
+          return;
+        }
+        this.sessionRunning = true;
+        void this.sessionLoop();
+      }
+      stopSession() {
+        this.sessionRunning = false;
+        try {
+          this.sessionConnection?.close(null);
+        } catch (error) {
+          console.warn("Session close error:", error);
+        }
+        this.sessionConnection = null;
+      }
+      async sessionLoop() {
+        while (this.sessionRunning) {
+          if (!this.device) {
+            await this.delay(3e3);
+            continue;
+          }
+          let connection = null;
+          try {
+            const deviceIp = this.device.ip;
+            const client = new gio_2_default.SocketClient();
+            console.log(`Connecting event session to ${deviceIp}...`);
+            connection = await this.connectToHost(
+              client,
+              deviceIp,
+              _TcpClient.COMMAND_PORT
+            );
+            this.sessionConnection = connection;
+            const input = connection.get_input_stream();
+            const output = connection.get_output_stream();
+            await this.writeBytesAsync(
+              output,
+              new TextEncoder().encode("SESSION\n")
+            );
+            const readyLine = await this.readLineAsync(input);
+            if (!readyLine) {
+              throw new Error("Empty session handshake");
+            }
+            const ready = JSON.parse(readyLine);
+            if (ready.type !== "SESSION_READY" || !ready.ok) {
+              throw new Error("Invalid session handshake");
+            }
+            console.log("BIDIRECTIONAL SESSION CONNECTED");
+            while (this.sessionRunning) {
+              const line = await this.readLineAsync(input);
+              if (!line) {
+                break;
+              }
+              try {
+                const message = JSON.parse(line);
+                if (message.type === "EVENT") {
+                  this.emitDeviceEvent(message);
+                } else {
+                  console.log("Session message:", message);
+                }
+              } catch (error) {
+                console.error("Invalid session message:", line, error);
+              }
+            }
+          } catch (error) {
+            if (this.sessionRunning) {
+              console.warn("Event session disconnected:", error);
+            }
+          } finally {
+            try {
+              connection?.close(null);
+            } catch {
+            }
+            if (this.sessionConnection === connection) {
+              this.sessionConnection = null;
+            }
+          }
+          if (this.sessionRunning) {
+            await this.delay(3e3);
+          }
+        }
+        console.log("Event session stopped");
+      }
+      delay(ms) {
+        return new Promise((resolve) => {
+          glib_2_default.timeout_add(glib_2_default.PRIORITY_DEFAULT, ms, () => {
+            resolve();
+            return glib_2_default.SOURCE_REMOVE;
+          });
+        });
       }
       // ============================================================
       // RECEIVE EVENTS
@@ -1103,6 +1332,15 @@ ${glib_2_default.format_size(file.size)}`,
         const data = new TextEncoder().encode(value);
         this.writeInt(output, data.length);
         output.write_all(data, null);
+      }
+      // Phone
+      async PhoneRecent() {
+        const response = await this.sendCommand("GET_RECENTS");
+        const json = JSON.parse(response);
+        if (!json.ok) {
+          throw new Error(json.error ?? "Failed to get recents list");
+        }
+        return json.recents;
       }
       // ---------------- MUSIC ----------------
       async getMusicList() {
@@ -4825,7 +5063,7 @@ var init_TrayIcon = __esm({
         this.opts = opts;
       }
       start() {
-        const busName = `org.kde.StatusNotifierItem-sendme-${GLib8.random_int_range(1e3, 99999)}`;
+        const busName = "com.nearby.sendme.app.Tray";
         this.ownerId = Gio9.bus_own_name(
           Gio9.BusType.SESSION,
           busName,
@@ -5410,7 +5648,10 @@ var require_main = __commonJS({
         if (smsPageObj) {
           smsPageObj.set_icon_name("chat-message-new-symbolic");
         }
-        const phonePage = new PhonePage(this.mainWindow).createPhonePage();
+        const phonePage = new PhonePage(
+          this.mainWindow,
+          this.tcpClient
+        ).createPhonePage();
         viewStack.add_titled(phonePage, "phone", "Phone");
         const phonePageObj = viewStack.get_page(phonePage);
         if (phonePageObj) {
@@ -5496,7 +5737,16 @@ var require_main = __commonJS({
         print(`Starting TCP client for ${device.ip}`);
         this.tcpClient = new TcpClient(device);
         this.tcpClient.startFileServer();
+        this.SetupEventAndroid();
         print("TCP file server started");
+      }
+      SetupEventAndroid() {
+        this.tcpClient.onDeviceEvent((event) => {
+          console.log("PHONE EVENT:", event.event, event.data);
+          if (event.event === "INCOMING_CALL") {
+            console.log("Incoming call:", event.data);
+          }
+        });
       }
     };
     var app = new SendMeApp();

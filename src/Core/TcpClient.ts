@@ -16,6 +16,14 @@ export interface MusicSong {
   mimeType: string;
 }
 
+export interface PhoneRecentModel {
+  id: number;
+  who: string;
+  phonenumber: string;
+  status: number; // 1 misscall 2 incoming 3 outgoing
+  date: Date;
+}
+
 export interface MusicFile {
   path: string;
   mimeType: string;
@@ -59,6 +67,14 @@ export interface ReceivedFile {
 export type FileReceivedCallback = (file: ReceivedFile) => void;
 export type TransferErrorCallback = (error: Error) => void;
 export type TransferProgressCallback = (progress: TransferProgress) => void;
+
+export interface DeviceEvent {
+  type: "EVENT";
+  event: string;
+  data: Record<string, unknown>;
+}
+
+export type DeviceEventCallback = (event: DeviceEvent) => void;
 export class TcpClient {
   private static readonly COMMAND_PORT = 45456;
   private static readonly FILE_PORT = 45455;
@@ -73,6 +89,12 @@ export class TcpClient {
   private transferErrorCallbacks: TransferErrorCallback[] = [];
   private fileManager: FileManager;
 
+  private sessionConnection: Gio.SocketConnection | null = null;
+  private sessionRunning = false;
+  private sessionStarting = false;
+
+  private deviceEventCallbacks: DeviceEventCallback[] = [];
+
   constructor(device?: DeviceInfo) {
     if (device) {
       this.device = device;
@@ -81,6 +103,9 @@ export class TcpClient {
     this.fileManager = new FileManager();
 
     this.initializeNotifications();
+    if (this.device) {
+      this.startSession();
+    }
   }
 
   // ============================================================
@@ -95,11 +120,172 @@ export class TcpClient {
   }
 
   public setDevice(device: DeviceInfo): void {
+    const changed = this.device?.ip !== device.ip;
+
     this.device = device;
+
+    if (changed && this.sessionConnection) {
+      try {
+        this.sessionConnection.close(null);
+      } catch {
+        // The session loop will reconnect.
+      }
+    }
+
+    if (!this.sessionRunning) {
+      this.startSession();
+    }
   }
 
   public getDevice(): DeviceInfo | null {
     return this.device;
+  }
+
+  public onDeviceEvent(callback: DeviceEventCallback): () => void {
+    this.deviceEventCallbacks.push(callback);
+
+    return () => {
+      const index = this.deviceEventCallbacks.indexOf(callback);
+
+      if (index >= 0) {
+        this.deviceEventCallbacks.splice(index, 1);
+      }
+    };
+  }
+
+  private emitDeviceEvent(event: DeviceEvent): void {
+    for (const callback of [...this.deviceEventCallbacks]) {
+      try {
+        callback(event);
+      } catch (error) {
+        console.error("Device event callback error:", error);
+      }
+    }
+  }
+
+  // ============================================================
+  // BIDIRECTIONAL EVENT SESSION
+  // ============================================================
+
+  public startSession(): void {
+    if (!this.device || this.sessionRunning) {
+      return;
+    }
+
+    this.sessionRunning = true;
+    void this.sessionLoop();
+  }
+
+  public stopSession(): void {
+    this.sessionRunning = false;
+
+    try {
+      this.sessionConnection?.close(null);
+    } catch (error) {
+      console.warn("Session close error:", error);
+    }
+
+    this.sessionConnection = null;
+  }
+
+  private async sessionLoop(): Promise<void> {
+    while (this.sessionRunning) {
+      if (!this.device) {
+        await this.delay(3000);
+        continue;
+      }
+
+      let connection: Gio.SocketConnection | null = null;
+
+      try {
+        const deviceIp = this.device.ip;
+        const client = new Gio.SocketClient();
+
+        console.log(`Connecting event session to ${deviceIp}...`);
+
+        connection = await this.connectToHost(
+          client,
+          deviceIp,
+          TcpClient.COMMAND_PORT,
+        );
+
+        this.sessionConnection = connection;
+
+        const input = connection.get_input_stream();
+        const output = connection.get_output_stream();
+
+        // Tell Android to keep this connection open.
+        await this.writeBytesAsync(
+          output,
+          new TextEncoder().encode("SESSION\n"),
+        );
+
+        // Wait for Android's handshake.
+        const readyLine = await this.readLineAsync(input);
+
+        if (!readyLine) {
+          throw new Error("Empty session handshake");
+        }
+
+        const ready = JSON.parse(readyLine);
+
+        if (ready.type !== "SESSION_READY" || !ready.ok) {
+          throw new Error("Invalid session handshake");
+        }
+
+        console.log("BIDIRECTIONAL SESSION CONNECTED");
+
+        // Listen for Android events continuously.
+        while (this.sessionRunning) {
+          const line = await this.readLineAsync(input);
+
+          if (!line) {
+            break;
+          }
+
+          try {
+            const message = JSON.parse(line);
+
+            if (message.type === "EVENT") {
+              this.emitDeviceEvent(message as DeviceEvent);
+            } else {
+              console.log("Session message:", message);
+            }
+          } catch (error) {
+            console.error("Invalid session message:", line, error);
+          }
+        }
+      } catch (error) {
+        if (this.sessionRunning) {
+          console.warn("Event session disconnected:", error);
+        }
+      } finally {
+        try {
+          connection?.close(null);
+        } catch {
+          // Ignore close errors.
+        }
+
+        if (this.sessionConnection === connection) {
+          this.sessionConnection = null;
+        }
+      }
+
+      if (this.sessionRunning) {
+        await this.delay(3000);
+      }
+    }
+
+    console.log("Event session stopped");
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+        resolve();
+        return GLib.SOURCE_REMOVE;
+      });
+    });
   }
 
   // ============================================================
@@ -917,6 +1103,19 @@ export class TcpClient {
     this.writeInt(output, data.length);
 
     output.write_all(data, null);
+  }
+
+  // Phone
+
+  public async PhoneRecent(): Promise<PhoneRecentModel[]> {
+    const response = await this.sendCommand("GET_RECENTS");
+    const json = JSON.parse(response);
+
+    if (!json.ok) {
+      throw new Error(json.error ?? "Failed to get recents list");
+    }
+
+    return json.recents as PhoneRecentModel[];
   }
 
   // ---------------- MUSIC ----------------
