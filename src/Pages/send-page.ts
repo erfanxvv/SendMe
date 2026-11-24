@@ -578,6 +578,7 @@ export class SendPage {
   }
 
   if (!this.tcpClient) {
+     console.log("send client")
     this.tcpClient = new TcpClient(device);
   }
 

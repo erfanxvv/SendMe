@@ -168,11 +168,18 @@ export class TcpClient {
   // ============================================================
 
   public startSession(): void {
-    if (!this.device || this.sessionRunning) {
+    console.log(
+      `startSession() called | running=${this.sessionRunning} starting=${this.sessionStarting} device=${this.device?.ip}`,
+    );
+
+    if (!this.device || this.sessionRunning || this.sessionStarting) {
+      console.warn("Session start blocked");
       return;
     }
 
+    this.sessionStarting = true;
     this.sessionRunning = true;
+
     void this.sessionLoop();
   }
 
@@ -223,8 +230,8 @@ export class TcpClient {
         // Wait for Android's handshake.
         const readyLine = await this.readLineAsync(input);
 
-        if (!readyLine) {
-          throw new Error("Empty session handshake");
+        if (readyLine === null) {
+          throw new Error("Android closed connection before handshake");
         }
 
         const ready = JSON.parse(readyLine);
@@ -238,10 +245,16 @@ export class TcpClient {
         // Listen for Android events continuously.
         while (this.sessionRunning) {
           const line = await this.readLineAsync(input);
-
-          if (!line) {
+          if (line === null) {
+            print("[SESSION] Stream EOF - Android disconnected");
             break;
           }
+
+          if (line === "") {
+            continue;
+          }
+
+          print(`[SESSION] Received raw message: ${line}`);
 
           try {
             const message = JSON.parse(line);
@@ -276,6 +289,7 @@ export class TcpClient {
       }
     }
 
+    this.sessionStarting = false;
     console.log("Event session stopped");
   }
 
@@ -929,13 +943,21 @@ export class TcpClient {
     });
   }
 
-  private async readLineAsync(input: Gio.InputStream): Promise<string> {
+  private async readLineAsync(input: Gio.InputStream): Promise<string | null> {
     const result: number[] = [];
 
     while (result.length < 1024 * 1024) {
       const bytes = await this.readBytesAsync(input, 1);
 
-      if (bytes.length === 0 || bytes[0] === 10) {
+      // Actual EOF
+      if (bytes.length === 0) {
+        return result.length > 0
+          ? new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "")
+          : null;
+      }
+
+      // Newline
+      if (bytes[0] === 10) {
         break;
       }
 
@@ -943,7 +965,7 @@ export class TcpClient {
     }
 
     if (result.length >= 1024 * 1024) {
-      throw new Error("Response header is too large");
+      throw new Error("Response line is too large");
     }
 
     return new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "");

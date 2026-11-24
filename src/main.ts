@@ -41,6 +41,7 @@ class SendMeApp {
   private discoveryCallback: ((device: PairedDevice) => void) | null = null;
   private tcpClient: TcpClient | null = null;
   private tray: TrayIcon | null = null;
+  
 
   constructor() {
     // Initialize PairManager and DiscoveryService
@@ -612,7 +613,7 @@ class SendMeApp {
       receivePageObj.set_icon_name("network-wireless-symbolic");
     }
 
-    const smsPage = new SmsPage(this.pairManager).createSmsPage();
+    const smsPage = new SmsPage(this.pairManager, this.tcpClient!).createSmsPage();
     viewStack.add_titled(smsPage, "sms", "SMS");
     const smsPageObj = viewStack.get_page(smsPage);
     if (smsPageObj) {
@@ -639,7 +640,7 @@ class SendMeApp {
       musicPageObj.set_icon_name("music-artist-symbolic");
     }
 
-    const cameraPage = new CameraPage().createCameraPage();
+    const cameraPage = new CameraPage(this.tcpClient!).createCameraPage();
 
     viewStack.add_titled(cameraPage, "camera", "Camera");
 
@@ -729,6 +730,7 @@ class SendMeApp {
 
     print(`Starting TCP client for ${device.ip}`);
 
+     console.log("main client")
     this.tcpClient = new TcpClient(device);
 
     // Start receiving immediately
@@ -743,6 +745,15 @@ class SendMeApp {
 
     this.tcpClient!.onDeviceEvent((event) => {
       console.log("PHONE EVENT:", event.event, event.data);
+
+      if (event.event === "Test_Test") {
+         const notification = Notify.Notification.new(
+          "Incoming test event",
+           "test",
+          null,
+        );
+        notification.show();
+      }
 
       if (event.event === "INCOMING_CALL") {
         const name = String(event.data.name ?? "Unknown caller");

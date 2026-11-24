@@ -641,9 +641,14 @@ var init_TcpClient = __esm({
       // BIDIRECTIONAL EVENT SESSION
       // ============================================================
       startSession() {
-        if (!this.device || this.sessionRunning) {
+        console.log(
+          `startSession() called | running=${this.sessionRunning} starting=${this.sessionStarting} device=${this.device?.ip}`
+        );
+        if (!this.device || this.sessionRunning || this.sessionStarting) {
+          console.warn("Session start blocked");
           return;
         }
+        this.sessionStarting = true;
         this.sessionRunning = true;
         void this.sessionLoop();
       }
@@ -680,8 +685,8 @@ var init_TcpClient = __esm({
               new TextEncoder().encode("SESSION\n")
             );
             const readyLine = await this.readLineAsync(input);
-            if (!readyLine) {
-              throw new Error("Empty session handshake");
+            if (readyLine === null) {
+              throw new Error("Android closed connection before handshake");
             }
             const ready = JSON.parse(readyLine);
             if (ready.type !== "SESSION_READY" || !ready.ok) {
@@ -690,9 +695,14 @@ var init_TcpClient = __esm({
             console.log("BIDIRECTIONAL SESSION CONNECTED");
             while (this.sessionRunning) {
               const line = await this.readLineAsync(input);
-              if (!line) {
+              if (line === null) {
+                print("[SESSION] Stream EOF - Android disconnected");
                 break;
               }
+              if (line === "") {
+                continue;
+              }
+              print(`[SESSION] Received raw message: ${line}`);
               try {
                 const message = JSON.parse(line);
                 if (message.type === "EVENT") {
@@ -721,6 +731,7 @@ var init_TcpClient = __esm({
             await this.delay(3e3);
           }
         }
+        this.sessionStarting = false;
         console.log("Event session stopped");
       }
       delay(ms) {
@@ -1212,13 +1223,16 @@ ${glib_2_default.format_size(file.size)}`,
         const result = [];
         while (result.length < 1024 * 1024) {
           const bytes = await this.readBytesAsync(input, 1);
-          if (bytes.length === 0 || bytes[0] === 10) {
+          if (bytes.length === 0) {
+            return result.length > 0 ? new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "") : null;
+          }
+          if (bytes[0] === 10) {
             break;
           }
           result.push(bytes[0]);
         }
         if (result.length >= 1024 * 1024) {
-          throw new Error("Response header is too large");
+          throw new Error("Response line is too large");
         }
         return new TextDecoder().decode(new Uint8Array(result)).replace(/\r$/, "");
       }
@@ -2004,6 +2018,7 @@ var init_send_page = __esm({
           return;
         }
         if (!this.tcpClient) {
+          console.log("send client");
           this.tcpClient = new TcpClient(device);
         }
         this.tcpClient.setDevice(device);
@@ -2226,13 +2241,17 @@ var init_sms_page = __esm({
       loadingSpinner = null;
       refreshButton = null;
       statusLabel = null;
-      constructor(pairmanager) {
+      constructor(pairmanager, tcpClient) {
         try {
           this.pairManager = pairmanager;
           const device = this.pairManager.getDevice();
           console.log("[SMS] pairManager.getDevice() =", device);
           if (device) {
-            this.tcpClient = new TcpClient(device);
+            this.tcpClient = tcpClient;
+            if (!this.tcpClient) {
+              console.log("sms client");
+              this.tcpClient = new TcpClient(device);
+            }
           } else {
           }
         } catch (error) {
@@ -2364,10 +2383,7 @@ var init_sms_page = __esm({
         try {
           this.messages = await this.tcpClient.getSmsList();
           this.populateMessageList(this.messages);
-          this.showStatus(
-            `Loaded ${this.messages.length} messages`,
-            false
-          );
+          this.showStatus(`Loaded ${this.messages.length} messages`, false);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           this.showStatus(`Error: ${message}`, true);
@@ -3611,40 +3627,471 @@ var init_settings_page = __esm({
   }
 });
 
+// src/Core/CameraStreamClient.ts
+var CameraStreamClient;
+var init_CameraStreamClient = __esm({
+  "src/Core/CameraStreamClient.ts"() {
+    "use strict";
+    init_gio_2();
+    CameraStreamClient = class _CameraStreamClient {
+      connection = null;
+      cancellable = null;
+      running = false;
+      previewCallback;
+      captureCallback;
+      static PORT = 45457;
+      static MAX_FRAME_SIZE = 15 * 1024 * 1024;
+      onPreview(callback) {
+        this.previewCallback = callback;
+      }
+      onCapture(callback) {
+        this.captureCallback = callback;
+      }
+      connect(ip) {
+        this.stop();
+        this.running = true;
+        this.cancellable = new gio_2_default.Cancellable();
+        void this.receiveLoop(ip);
+      }
+      stop() {
+        this.running = false;
+        this.cancellable?.cancel();
+        try {
+          this.connection?.close(null);
+        } catch {
+        }
+        this.connection = null;
+        this.cancellable = null;
+      }
+      async receiveLoop(ip) {
+        const cancellable = this.cancellable;
+        if (!cancellable) return;
+        try {
+          const client = new gio_2_default.SocketClient();
+          const connection = await this.connectToHost(
+            client,
+            ip,
+            _CameraStreamClient.PORT,
+            cancellable
+          );
+          if (!this.running || cancellable.is_cancelled()) {
+            connection.close(null);
+            return;
+          }
+          this.connection = connection;
+          console.log(`[CameraStream] Connected to ${ip}:${_CameraStreamClient.PORT}`);
+          const input = connection.get_input_stream();
+          while (this.running && !cancellable.is_cancelled()) {
+            const header = await this.readExact(input, 5, cancellable);
+            if (header.length !== 5) {
+              throw new Error("Invalid camera packet header");
+            }
+            const view = new DataView(
+              header.buffer,
+              header.byteOffset,
+              header.byteLength
+            );
+            const type = header[0];
+            const size = view.getUint32(1, false);
+            if (size <= 0 || size > _CameraStreamClient.MAX_FRAME_SIZE) {
+              throw new Error(`Invalid JPEG frame size: ${size}`);
+            }
+            const jpeg = await this.readExact(input, size, cancellable);
+            if (jpeg.length !== size) {
+              throw new Error("Incomplete JPEG frame");
+            }
+            if (type === 1) {
+              this.previewCallback?.(jpeg);
+            } else if (type === 2) {
+              this.captureCallback?.(jpeg);
+            } else {
+              console.warn(`[CameraStream] Unknown packet type: ${type}`);
+            }
+          }
+        } catch (error) {
+          if (this.running && !cancellable.is_cancelled()) {
+            console.error("[CameraStream] Connection error:", error);
+          }
+        } finally {
+          this.running = false;
+          try {
+            this.connection?.close(null);
+          } catch {
+          }
+          this.connection = null;
+          if (this.cancellable === cancellable) {
+            this.cancellable = null;
+          }
+          console.log("[CameraStream] Disconnected");
+        }
+      }
+      connectToHost(client, ip, port, cancellable) {
+        return new Promise((resolve, reject) => {
+          client.connect_to_host_async(
+            ip,
+            port,
+            cancellable,
+            (source, result) => {
+              try {
+                resolve(source.connect_to_host_finish(result));
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+      async readExact(input, size, cancellable) {
+        const result = new Uint8Array(size);
+        let offset = 0;
+        while (offset < size) {
+          const chunk = await this.readBytes(
+            input,
+            size - offset,
+            cancellable
+          );
+          if (chunk.length === 0) {
+            throw new Error(`Stream ended (${offset}/${size})`);
+          }
+          result.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return result;
+      }
+      readBytes(input, size, cancellable) {
+        return new Promise((resolve, reject) => {
+          input.read_bytes_async(
+            size,
+            gio_2_default.PRIORITY_DEFAULT,
+            cancellable,
+            (source, result) => {
+              try {
+                const bytes = source.read_bytes_finish(result);
+                resolve(new Uint8Array(bytes.toArray()));
+              } catch (error) {
+                reject(error);
+              }
+            }
+          );
+        });
+      }
+    };
+  }
+});
+
 // src/Pages/camera-page.ts
 import Gtk8 from "gi://Gtk";
+import GLib6 from "gi://GLib";
+import Gio7 from "gi://Gio";
+import Gdk2 from "gi://Gdk?version=4.0";
 var CameraPage;
 var init_camera_page = __esm({
   "src/Pages/camera-page.ts"() {
     "use strict";
-    init_adw_12();
+    init_CameraStreamClient();
     CameraPage = class {
+      tcpClient;
+      root;
+      preview;
+      statusLabel;
+      takeShotButton;
+      switchCameraButton;
+      streamClient = new CameraStreamClient();
+      previewFrame;
+      previewBox;
+      cameraStarted = false;
+      constructor(tcpClient) {
+        this.tcpClient = tcpClient;
+        const downloads = GLib6.get_user_special_dir(GLib6.UserDirectory.DIRECTORY_DOWNLOAD) ?? GLib6.get_home_dir();
+        this.root = `${downloads}/SendMe/Camera`;
+        this.ensureCameraDirectory();
+        this.streamClient.onPreview((jpeg) => {
+          this.showPreview(jpeg);
+        });
+        this.streamClient.onCapture((jpeg) => {
+          this.saveCapture(jpeg);
+        });
+      }
+      // ─────────────────────────────────────────────
+      // Directory
+      // ─────────────────────────────────────────────
+      ensureCameraDirectory() {
+        try {
+          const dir = Gio7.File.new_for_path(this.root);
+          if (!dir.query_exists(null)) {
+            dir.make_directory_with_parents(null);
+          }
+        } catch (error) {
+          console.error(`[Camera] Failed to create directory: ${error}`);
+        }
+      }
+      // ─────────────────────────────────────────────
+      // UI
+      // ─────────────────────────────────────────────
       createCameraPage() {
-        const page = new adw_1_default2.PreferencesPage();
-        const group = new adw_1_default2.PreferencesGroup({
-          title: "Camera & Gallery Roll",
-          description: "Photos and screenshots ready to transfer"
+        const mainBox = new Gtk8.Box({
+          orientation: Gtk8.Orientation.VERTICAL,
+          spacing: 16,
+          margin_top: 20,
+          margin_bottom: 20,
+          margin_start: 20,
+          margin_end: 20,
+          hexpand: true,
+          vexpand: true
         });
-        const rowPhoto1 = new adw_1_default2.ActionRow({
-          title: "Screenshot_2026-07-21.png",
-          subtitle: "1.2 MB \u2022 Today, 14:20"
+        const header = new Gtk8.Box({
+          orientation: Gtk8.Orientation.HORIZONTAL,
+          spacing: 8,
+          valign: Gtk8.Align.CENTER
         });
-        rowPhoto1.add_prefix(new Gtk8.Image({
-          icon_name: "image-x-generic-symbolic",
-          pixel_size: 24
-        }));
-        const rowPhoto2 = new adw_1_default2.ActionRow({
-          title: "IMG_48291.jpg",
-          subtitle: "4.8 MB \u2022 Yesterday"
+        const title = new Gtk8.Label({
+          label: "Camera",
+          xalign: 0,
+          hexpand: true
         });
-        rowPhoto2.add_prefix(new Gtk8.Image({
-          icon_name: "image-x-generic-symbolic",
-          pixel_size: 24
-        }));
-        group.add(rowPhoto1);
-        group.add(rowPhoto2);
-        page.add(group);
-        return page;
+        title.add_css_class("title-2");
+        this.statusLabel = new Gtk8.Label({
+          label: "Disconnected"
+        });
+        this.statusLabel.add_css_class("dim-label");
+        header.append(title);
+        header.append(this.statusLabel);
+        this.previewFrame = new Gtk8.Frame({
+          hexpand: true,
+          vexpand: true
+        });
+        this.previewFrame.add_css_class("card");
+        this.previewBox = new Gtk8.Box({
+          orientation: Gtk8.Orientation.VERTICAL,
+          spacing: 12,
+          halign: Gtk8.Align.CENTER,
+          valign: Gtk8.Align.CENTER,
+          hexpand: true,
+          vexpand: true
+        });
+        this.previewBox.add_css_class("camera-preview");
+        const cameraIcon = new Gtk8.Image({
+          icon_name: "camera-photo-symbolic",
+          pixel_size: 72
+        });
+        cameraIcon.add_css_class("dim-label");
+        const previewText = new Gtk8.Label({
+          label: "Camera preview"
+        });
+        previewText.add_css_class("title-3");
+        previewText.add_css_class("dim-label");
+        const previewSubtext = new Gtk8.Label({
+          label: "Connect to your phone to start streaming",
+          wrap: true
+        });
+        previewSubtext.add_css_class("dim-label");
+        this.previewBox.append(cameraIcon);
+        this.previewBox.append(previewText);
+        this.previewBox.append(previewSubtext);
+        this.previewFrame.set_child(this.previewBox);
+        this.preview = new Gtk8.Picture({
+          content_fit: Gtk8.ContentFit.CONTAIN,
+          hexpand: true,
+          vexpand: true
+        });
+        const controls = new Gtk8.Box({
+          orientation: Gtk8.Orientation.HORIZONTAL,
+          spacing: 12,
+          halign: Gtk8.Align.CENTER,
+          valign: Gtk8.Align.CENTER
+        });
+        this.switchCameraButton = new Gtk8.Button({
+          label: "Switch Camera"
+        });
+        this.switchCameraButton.add_css_class("pill");
+        const switchIcon = new Gtk8.Image({
+          icon_name: "camera-switch-symbolic"
+        });
+        const switchBox = new Gtk8.Box({
+          orientation: Gtk8.Orientation.HORIZONTAL,
+          spacing: 8
+        });
+        switchBox.append(switchIcon);
+        switchBox.append(new Gtk8.Label({ label: "Switch Camera" }));
+        this.switchCameraButton.set_child(switchBox);
+        this.takeShotButton = new Gtk8.Button({
+          label: "Take Shot"
+        });
+        this.takeShotButton.add_css_class("suggested-action");
+        this.takeShotButton.add_css_class("pill");
+        const shotBox = new Gtk8.Box({
+          orientation: Gtk8.Orientation.HORIZONTAL,
+          spacing: 8
+        });
+        shotBox.append(
+          new Gtk8.Image({
+            icon_name: "camera-photo-symbolic"
+          })
+        );
+        shotBox.append(
+          new Gtk8.Label({
+            label: "Take Shot"
+          })
+        );
+        this.takeShotButton.set_child(shotBox);
+        const saveLocation = new Gtk8.Box({
+          orientation: Gtk8.Orientation.HORIZONTAL,
+          spacing: 8,
+          halign: Gtk8.Align.CENTER
+        });
+        saveLocation.add_css_class("dim-label");
+        saveLocation.append(
+          new Gtk8.Image({
+            icon_name: "folder-symbolic"
+          })
+        );
+        saveLocation.append(
+          new Gtk8.Label({
+            label: this.root,
+            selectable: true,
+            ellipsize: 3
+          })
+        );
+        this.switchCameraButton.connect("clicked", () => {
+          void this.switchCamera();
+        });
+        this.takeShotButton.connect("clicked", () => {
+          void this.takeShot();
+        });
+        controls.append(this.switchCameraButton);
+        controls.append(this.takeShotButton);
+        mainBox.append(header);
+        mainBox.append(this.previewFrame);
+        mainBox.append(controls);
+        mainBox.append(saveLocation);
+        GLib6.idle_add(GLib6.PRIORITY_DEFAULT, () => {
+          void this.startCamera();
+          return GLib6.SOURCE_REMOVE;
+        });
+        return mainBox;
+      }
+      // ─────────────────────────────────────────────
+      // Preview
+      // ─────────────────────────────────────────────
+      showPreview(jpeg) {
+        if (!this.previewFrame || !this.preview || !this.statusLabel) {
+          return;
+        }
+        try {
+          const texture = Gdk2.Texture.new_from_bytes(
+            GLib6.Bytes.new(jpeg)
+          );
+          this.preview.set_paintable(texture);
+          if (this.previewFrame.get_child() !== this.preview) {
+            this.previewFrame.set_child(this.preview);
+          }
+          this.statusLabel.set_label("Streaming");
+        } catch (error) {
+          console.error("[Camera] Preview error:", error);
+        }
+      }
+      // ─────────────────────────────────────────────
+      // Camera Start
+      // ─────────────────────────────────────────────
+      async startCamera() {
+        const device = this.tcpClient.getDevice();
+        if (!device) {
+          this.statusLabel.set_label("Disconnected");
+          return;
+        }
+        try {
+          this.statusLabel.set_label("Connecting\u2026");
+          await this.streamClient.connect(device.ip);
+          const response = await this.tcpClient.sendCommand("CAMERA_START");
+          const result = JSON.parse(response);
+          if (!result.ok) {
+            throw new Error(result.message ?? "Camera start failed");
+          }
+          this.cameraStarted = true;
+          this.statusLabel.set_label("Starting camera\u2026");
+          console.log("[Camera] Started");
+        } catch (error) {
+          this.streamClient.stop();
+          this.cameraStarted = false;
+          this.statusLabel.set_label("Camera unavailable");
+          console.error("[Camera] Start failed:", error);
+        }
+      }
+      // ─────────────────────────────────────────────
+      // Switch Camera
+      // ─────────────────────────────────────────────
+      async switchCamera() {
+        if (!this.cameraStarted) {
+          return;
+        }
+        try {
+          const response = await this.tcpClient.sendCommand("CAMERA_SWITCH");
+          const result = JSON.parse(response);
+          if (!result.ok) {
+            throw new Error(result.message ?? "Switch failed");
+          }
+          console.log("[Camera] Camera switched");
+        } catch (error) {
+          console.error("[Camera] Switch failed:", error);
+          this.statusLabel.set_label("Switch failed");
+        }
+      }
+      // ─────────────────────────────────────────────
+      // Capture Photo
+      // ─────────────────────────────────────────────
+      async takeShot() {
+        if (!this.cameraStarted) {
+          return;
+        }
+        try {
+          this.statusLabel.set_label("Capturing\u2026");
+          const response = await this.tcpClient.sendCommand("CAMERA_CAPTURE");
+          const result = JSON.parse(response);
+          if (!result.ok) {
+            throw new Error(result.message ?? "Capture failed");
+          }
+          console.log("[Camera] Capture requested");
+        } catch (error) {
+          console.error("[Camera] Capture failed:", error);
+          this.statusLabel.set_label("Capture failed");
+        }
+      }
+      // ─────────────────────────────────────────────
+      // Save Captured Image
+      // ─────────────────────────────────────────────
+      saveCapture(jpeg) {
+        try {
+          const timestamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+          const path = GLib6.build_filenamev([
+            this.root,
+            `IMG_${timestamp}.jpg`
+          ]);
+          GLib6.file_set_contents(path, jpeg);
+          this.statusLabel.set_label("Photo saved");
+          console.log(`[Camera] Photo saved: ${path}`);
+        } catch (error) {
+          console.error("[Camera] Save failed:", error);
+          this.statusLabel.set_label("Save failed");
+        }
+      }
+      // ─────────────────────────────────────────────
+      // Stop Camera
+      // ─────────────────────────────────────────────
+      async stopCamera() {
+        this.streamClient.stop();
+        if (this.cameraStarted) {
+          try {
+            await this.tcpClient.sendCommand("CAMERA_STOP");
+          } catch (error) {
+            console.error("[Camera] Stop failed:", error);
+          }
+        }
+        this.cameraStarted = false;
+        this.preview.set_paintable(null);
+        this.statusLabel.set_label("Disconnected");
+        if (this.previewFrame && this.previewBox) {
+          this.previewFrame.set_child(this.previewBox);
+        }
       }
     };
   }
@@ -3687,7 +4134,7 @@ var init_auth_service = __esm({
 });
 
 // src/Core/settings-store.ts
-import Gio7 from "gi://Gio?version=2.0";
+import Gio8 from "gi://Gio?version=2.0";
 var SettingsStore;
 var init_settings_store = __esm({
   "src/Core/settings-store.ts"() {
@@ -3695,7 +4142,7 @@ var init_settings_store = __esm({
     SettingsStore = class {
       settings;
       constructor() {
-        this.settings = new Gio7.Settings({ schema_id: "com.nearby.sendme.app" });
+        this.settings = new Gio8.Settings({ schema_id: "com.nearby.sendme.app" });
       }
       get loginUser() {
         return this.settings.get_boolean("login-user");
@@ -3912,8 +4359,8 @@ var init_CacheManager = __esm({
 });
 
 // src/Services/ApiClientBase.ts
-import GLib6 from "gi://GLib?version=2.0";
-import Gio8 from "gi://Gio?version=2.0";
+import GLib7 from "gi://GLib?version=2.0";
+import Gio9 from "gi://Gio?version=2.0";
 import Soup from "gi://Soup?version=3.0";
 var HttpError, cacheManager, ApiClientBase;
 var init_ApiClientBase = __esm({
@@ -4004,7 +4451,7 @@ var init_ApiClientBase = __esm({
           message.request_headers.append("User-Agent", "MyApp/1.0");
           this.session.send_and_read_async(
             message,
-            GLib6.PRIORITY_DEFAULT,
+            GLib7.PRIORITY_DEFAULT,
             null,
             (_session, result) => {
               try {
@@ -4034,7 +4481,7 @@ var init_ApiClientBase = __esm({
                     resolve();
                     return;
                   }
-                  GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, 300, () => {
+                  GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 300, () => {
                     const cookieToken = this.getXsrfTokenFromCookieJar();
                     if (cookieToken) {
                       this.xsrfToken = cookieToken;
@@ -4044,7 +4491,7 @@ var init_ApiClientBase = __esm({
                       console.warn("\u26A0\uFE0F No XSRF token found");
                     }
                     resolve();
-                    return GLib6.SOURCE_REMOVE;
+                    return GLib7.SOURCE_REMOVE;
                   });
                 } else {
                   reject(new Error(`Failed to fetch CSRF: ${status}`));
@@ -4214,7 +4661,7 @@ var init_ApiClientBase = __esm({
           if (options.body instanceof Uint8Array) {
             message.set_request_body_from_bytes(
               "application/octet-stream",
-              new GLib6.Bytes(options.body)
+              new GLib7.Bytes(options.body)
             );
           } else {
             const json = JSON.stringify(options.body);
@@ -4222,7 +4669,7 @@ var init_ApiClientBase = __esm({
             const bytes2 = new TextEncoder().encode(json);
             message.set_request_body_from_bytes(
               "application/json",
-              new GLib6.Bytes(bytes2)
+              new GLib7.Bytes(bytes2)
             );
           }
         }
@@ -4317,7 +4764,7 @@ var init_ApiClientBase = __esm({
           }
           const jsonBody = JSON.stringify(body);
           const bytes = new TextEncoder().encode(jsonBody);
-          message.set_request_body_from_bytes("application/json", new GLib6.Bytes(bytes));
+          message.set_request_body_from_bytes("application/json", new GLib7.Bytes(bytes));
           const responseBytes = await this.sendAsync(message, this.timeoutMs);
           const status = message.get_status();
           const statusText = message.get_reason_phrase() ?? "";
@@ -4400,22 +4847,22 @@ var init_ApiClientBase = __esm({
       }
       async sendAsync(message, timeoutMs) {
         return await new Promise((resolve, reject) => {
-          const cancellable = new Gio8.Cancellable();
+          const cancellable = new Gio9.Cancellable();
           let finished = false;
-          const timeoutId = GLib6.timeout_add(GLib6.PRIORITY_DEFAULT, timeoutMs, () => {
+          const timeoutId = GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, timeoutMs, () => {
             if (!finished) {
               cancellable.cancel();
             }
-            return GLib6.SOURCE_REMOVE;
+            return GLib7.SOURCE_REMOVE;
           });
           this.session.send_and_read_async(
             message,
-            GLib6.PRIORITY_DEFAULT,
+            GLib7.PRIORITY_DEFAULT,
             cancellable,
             (_session, result) => {
               finished = true;
               if (timeoutId > 0) {
-                GLib6.source_remove(timeoutId);
+                GLib7.source_remove(timeoutId);
               }
               try {
                 const bytes = this.session.send_and_read_finish(result);
@@ -4690,7 +5137,7 @@ var init_urls = __esm({
 });
 
 // src/Core/discoveryService.ts
-import GLib7 from "gi://GLib";
+import GLib8 from "gi://GLib";
 import Notify2 from "gi://Notify";
 var DiscoveryService;
 var init_discoveryService = __esm({
@@ -4732,7 +5179,7 @@ var init_discoveryService = __esm({
       }
       listen() {
         if (!this.socket) return;
-        const source = this.socket.create_source(GLib7.IOCondition.IN, null);
+        const source = this.socket.create_source(GLib8.IOCondition.IN, null);
         source.set_callback(() => {
           try {
             if (!this.socket) {
@@ -4788,11 +5235,11 @@ var init_discoveryService = __esm({
         }
         const response = JSON.stringify({
           type: "SENDME_PC",
-          id: GLib7.get_host_name(),
-          name: GLib7.get_real_name(),
-          hostname: GLib7.get_host_name(),
-          username: GLib7.get_user_name(),
-          os: GLib7.get_os_info("PRETTY_NAME"),
+          id: GLib8.get_host_name(),
+          name: GLib8.get_real_name(),
+          hostname: GLib8.get_host_name(),
+          username: GLib8.get_user_name(),
+          os: GLib8.get_os_info("PRETTY_NAME"),
           version: "1.0"
         });
         const data = new TextEncoder().encode(response);
@@ -4811,14 +5258,14 @@ var init_discoveryService = __esm({
           let timeoutId = null;
           const callback = (device) => {
             if (timeoutId) {
-              GLib7.source_remove(timeoutId);
+              GLib8.source_remove(timeoutId);
               timeoutId = null;
             }
             this.removeDiscoveryCallback(callback);
             resolve(device);
           };
           this.addDiscoveryCallback(callback);
-          timeoutId = GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, timeout, () => {
+          timeoutId = GLib8.timeout_add(GLib8.PRIORITY_DEFAULT, timeout, () => {
             timeoutId = null;
             this.removeDiscoveryCallback(callback);
             reject(new Error("Device discovery timeout"));
@@ -5001,8 +5448,8 @@ var init_setupWizard = __esm({
 });
 
 // src/Core/TrayIcon.ts
-import Gio9 from "gi://Gio?version=2.0";
-import GLib8 from "gi://GLib?version=2.0";
+import Gio10 from "gi://Gio?version=2.0";
+import GLib9 from "gi://GLib?version=2.0";
 var SNI_XML, MENU_XML, TrayIcon;
 var init_TrayIcon = __esm({
   "src/Core/TrayIcon.ts"() {
@@ -5064,10 +5511,10 @@ var init_TrayIcon = __esm({
       }
       start() {
         const busName = "com.nearby.sendme.app.Tray";
-        this.ownerId = Gio9.bus_own_name(
-          Gio9.BusType.SESSION,
+        this.ownerId = Gio10.bus_own_name(
+          Gio10.BusType.SESSION,
           busName,
-          Gio9.BusNameOwnerFlags.NONE,
+          Gio10.BusNameOwnerFlags.NONE,
           (connection) => this.exportObjects(connection),
           (connection) => this.register(connection, busName),
           () => console.warn("Tray: could not own bus name")
@@ -5076,12 +5523,12 @@ var init_TrayIcon = __esm({
       stop() {
         this.sniExport?.unexport();
         this.menuExport?.unexport();
-        if (this.ownerId) Gio9.bus_unown_name(this.ownerId);
+        if (this.ownerId) Gio10.bus_unown_name(this.ownerId);
         this.ownerId = 0;
       }
       exportObjects(connection) {
-        const dir = GLib8.path_get_dirname(this.opts.iconPath);
-        const base = GLib8.path_get_basename(this.opts.iconPath).replace(/\.png$/i, "");
+        const dir = GLib9.path_get_dirname(this.opts.iconPath);
+        const base = GLib9.path_get_basename(this.opts.iconPath).replace(/\.png$/i, "");
         const sni = {
           Category: "ApplicationStatus",
           Id: "sendme",
@@ -5107,19 +5554,19 @@ var init_TrayIcon = __esm({
           Status: "normal",
           GetLayout: () => {
             const children = this.items.map(
-              (i) => new GLib8.Variant("(ia{sv}av)", [
+              (i) => new GLib9.Variant("(ia{sv}av)", [
                 i.id,
                 {
-                  label: new GLib8.Variant("s", i.label),
-                  enabled: new GLib8.Variant("b", true),
-                  visible: new GLib8.Variant("b", true)
+                  label: new GLib9.Variant("s", i.label),
+                  enabled: new GLib9.Variant("b", true),
+                  visible: new GLib9.Variant("b", true)
                 },
                 []
               ])
             );
-            return new GLib8.Variant("(u(ia{sv}av))", [
+            return new GLib9.Variant("(u(ia{sv}av))", [
               1,
-              [0, { "children-display": new GLib8.Variant("s", "submenu") }, children]
+              [0, { "children-display": new GLib9.Variant("s", "submenu") }, children]
             ]);
           },
           Event: (id, eventId) => {
@@ -5128,9 +5575,9 @@ var init_TrayIcon = __esm({
           },
           AboutToShow: () => false
         };
-        this.sniExport = Gio9.DBusExportedObject.wrapJSObject(SNI_XML, sni);
+        this.sniExport = Gio10.DBusExportedObject.wrapJSObject(SNI_XML, sni);
         this.sniExport.export(connection, "/StatusNotifierItem");
-        this.menuExport = Gio9.DBusExportedObject.wrapJSObject(MENU_XML, menu);
+        this.menuExport = Gio10.DBusExportedObject.wrapJSObject(MENU_XML, menu);
         this.menuExport.export(connection, "/MenuBar");
       }
       register(connection, busName) {
@@ -5139,9 +5586,9 @@ var init_TrayIcon = __esm({
           "/StatusNotifierWatcher",
           "org.kde.StatusNotifierWatcher",
           "RegisterStatusNotifierItem",
-          new GLib8.Variant("(s)", [busName]),
+          new GLib9.Variant("(s)", [busName]),
           null,
-          Gio9.DBusCallFlags.NONE,
+          Gio10.DBusCallFlags.NONE,
           -1,
           null,
           (source, result) => {
@@ -5161,9 +5608,10 @@ var init_TrayIcon = __esm({
 // src/main.ts
 import Gtk11 from "gi://Gtk?version=4.0";
 import Adw4 from "gi://Adw?version=1";
-import Gio10 from "gi://Gio?version=2.0";
-import GLib9 from "gi://GLib?version=2.0";
-import Gdk2 from "gi://Gdk?version=4.0";
+import Gio11 from "gi://Gio?version=2.0";
+import GLib10 from "gi://GLib?version=2.0";
+import Gdk3 from "gi://Gdk?version=4.0";
+import Notify3 from "gi://Notify";
 var require_main = __commonJS({
   "src/main.ts"() {
     init_phone_page();
@@ -5208,7 +5656,7 @@ var require_main = __commonJS({
         this.discoveryService = new DiscoveryService(this.pairManager);
         this.app = new Adw4.Application({
           application_id: "com.nearby.sendme.app",
-          flags: Gio10.ApplicationFlags.FLAGS_NONE
+          flags: Gio11.ApplicationFlags.FLAGS_NONE
         });
         this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
           getAccessToken: () => this.settingsStore.accessToken,
@@ -5252,12 +5700,12 @@ var require_main = __commonJS({
       loadCss() {
         try {
           const cssProvider = new Gtk11.CssProvider();
-          const cssFile = Gio10.File.new_for_path("style.css");
+          const cssFile = Gio11.File.new_for_path("style.css");
           if (cssFile.query_exists(null)) {
             const [success, cssData] = cssFile.load_contents(null);
             if (success) {
               cssProvider.load_from_data(new TextDecoder().decode(cssData), 1);
-              const display = Gdk2.Display.get_default();
+              const display = Gdk3.Display.get_default();
               if (display) {
                 Gtk11.StyleContext.add_provider_for_display(
                   display,
@@ -5306,7 +5754,7 @@ var require_main = __commonJS({
         }
       `;
             cssProvider.load_from_data(defaultCss);
-            const display = Gdk2.Display.get_default();
+            const display = Gdk3.Display.get_default();
             if (display) {
               Gtk11.StyleContext.add_provider_for_display(
                 display,
@@ -5333,13 +5781,13 @@ var require_main = __commonJS({
           this.isLoginShown = false;
           if (this.authService.isLoggedIn()) {
             print("Login successful, proceeding...");
-            GLib9.timeout_add(GLib9.PRIORITY_DEFAULT, 100, () => {
+            GLib10.timeout_add(GLib10.PRIORITY_DEFAULT, 100, () => {
               this.startDiscovery();
               return false;
             });
           } else {
             print("Login cancelled/failed");
-            GLib9.timeout_add(GLib9.PRIORITY_DEFAULT, 500, () => {
+            GLib10.timeout_add(GLib10.PRIORITY_DEFAULT, 500, () => {
               this.showLogin(this.mainWindow);
               return false;
             });
@@ -5500,11 +5948,11 @@ var require_main = __commonJS({
           this.discoveryService.removeDiscoveryCallback(this.discoveryCallback);
           this.discoveryCallback = null;
         }
-        GLib9.idle_add(GLib9.PRIORITY_DEFAULT, () => {
+        GLib10.idle_add(GLib10.PRIORITY_DEFAULT, () => {
           if (!this.isShowingMainUI) {
             this.showMainUI();
           }
-          return GLib9.SOURCE_REMOVE;
+          return GLib10.SOURCE_REMOVE;
         });
       }
       connectToDevice(device) {
@@ -5642,7 +6090,7 @@ var require_main = __commonJS({
         if (receivePageObj) {
           receivePageObj.set_icon_name("network-wireless-symbolic");
         }
-        const smsPage = new SmsPage(this.pairManager).createSmsPage();
+        const smsPage = new SmsPage(this.pairManager, this.tcpClient).createSmsPage();
         viewStack.add_titled(smsPage, "sms", "SMS");
         const smsPageObj = viewStack.get_page(smsPage);
         if (smsPageObj) {
@@ -5664,7 +6112,7 @@ var require_main = __commonJS({
         if (musicPageObj) {
           musicPageObj.set_icon_name("music-artist-symbolic");
         }
-        const cameraPage = new CameraPage().createCameraPage();
+        const cameraPage = new CameraPage(this.tcpClient).createCameraPage();
         viewStack.add_titled(cameraPage, "camera", "Camera");
         const cameraPageObj = viewStack.get_page(cameraPage);
         if (cameraPageObj) {
@@ -5702,7 +6150,7 @@ var require_main = __commonJS({
           default_width: 1280,
           default_height: 720
         });
-        const settings = new Gio10.Settings({
+        const settings = new Gio11.Settings({
           schema_id: "com.nearby.sendme.app"
         });
         if (!settings.get_boolean("setup-completed")) {
@@ -5735,16 +6183,35 @@ var require_main = __commonJS({
           return;
         }
         print(`Starting TCP client for ${device.ip}`);
+        console.log("main client");
         this.tcpClient = new TcpClient(device);
         this.tcpClient.startFileServer();
         this.SetupEventAndroid();
         print("TCP file server started");
       }
       SetupEventAndroid() {
+        Notify3.init("SendMe");
         this.tcpClient.onDeviceEvent((event) => {
           console.log("PHONE EVENT:", event.event, event.data);
+          if (event.event === "Test_Test") {
+            const notification = Notify3.Notification.new(
+              "Incoming test event",
+              "test",
+              null
+            );
+            notification.show();
+          }
           if (event.event === "INCOMING_CALL") {
-            console.log("Incoming call:", event.data);
+            const name = String(event.data.name ?? "Unknown caller");
+            const number = String(event.data.number ?? "");
+            const notification = Notify3.Notification.new(
+              "Incoming call",
+              `${name}
+${number}`,
+              null
+            );
+            notification.show();
+            console.log("Incoming call:", name, number);
           }
         });
       }

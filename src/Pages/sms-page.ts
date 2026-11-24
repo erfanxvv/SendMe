@@ -15,9 +15,7 @@ export class SmsPage {
   private refreshButton: Gtk.Button | null = null;
   private statusLabel: Gtk.Label | null = null;
 
-  constructor(pairmanager : PairManager) {
-     
-
+  constructor(pairmanager: PairManager, tcpClient: TcpClient) {
     try {
       this.pairManager = pairmanager;
       const device = this.pairManager.getDevice();
@@ -25,27 +23,22 @@ export class SmsPage {
       console.log("[SMS] pairManager.getDevice() =", device);
 
       if (device) {
-   
+        this.tcpClient = tcpClient;
 
-        this.tcpClient = new TcpClient(device);
-
-      
+        if (!this.tcpClient) {
+          console.log("sms client")
+          this.tcpClient = new TcpClient(device);
+        }
       } else {
-      
       }
-    } catch (error) {
-  
-    }
-
-   
+    } catch (error) {}
   }
 
   public createSmsPage(): Gtk.Widget {
     // Create main page
     this.page = new Adw.PreferencesPage();
 
-     this.loadSmsMessages();
-
+    this.loadSmsMessages();
 
     // Create compose group
     const composeGroup = this.createComposeGroup();
@@ -119,8 +112,7 @@ export class SmsPage {
     });
 
     wrapper.append(this.page);
- 
-   
+
     return wrapper;
   }
 
@@ -200,54 +192,39 @@ export class SmsPage {
     return composeGroup;
   }
 
- private async loadSmsMessages(): Promise<void> {
-  
-
-  if (!this.tcpClient) {
-    console.error("[SMS] STOP: tcpClient is null");
-    this.showStatus("No TCP client initialized", true);
-    return;
-  }
-
-  this.showLoading(true);
-  this.clearMessageList();
-
-  try {
-   
-
-    this.messages = await this.tcpClient.getSmsList();
-
- 
-
-    this.populateMessageList(this.messages);
-
-    this.showStatus(
-      `Loaded ${this.messages.length} messages`,
-      false,
-    );
-  } catch (error) {
-    
-
-    const message =
-      error instanceof Error
-        ? error.message
-        : String(error);
-
-    this.showStatus(`Error: ${message}`, true);
-
-    if (this.listGroup) {
-      this.listGroup.add(
-        new Adw.ActionRow({
-          title: "⚠️ Failed to load messages",
-          subtitle: message,
-        }),
-      );
+  private async loadSmsMessages(): Promise<void> {
+    if (!this.tcpClient) {
+      console.error("[SMS] STOP: tcpClient is null");
+      this.showStatus("No TCP client initialized", true);
+      return;
     }
-  } finally {
-   
-    this.showLoading(false);
+
+    this.showLoading(true);
+    this.clearMessageList();
+
+    try {
+      this.messages = await this.tcpClient.getSmsList();
+
+      this.populateMessageList(this.messages);
+
+      this.showStatus(`Loaded ${this.messages.length} messages`, false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      this.showStatus(`Error: ${message}`, true);
+
+      if (this.listGroup) {
+        this.listGroup.add(
+          new Adw.ActionRow({
+            title: "⚠️ Failed to load messages",
+            subtitle: message,
+          }),
+        );
+      }
+    } finally {
+      this.showLoading(false);
+    }
   }
-}
   private populateMessageList(messages: SmsMessage[]): void {
     if (!this.listGroup) return;
 
@@ -483,18 +460,18 @@ export class SmsPage {
   }
 
   private clearMessageList(): void {
-  if (!this.listGroup) return;
+    if (!this.listGroup) return;
 
-  let child = this.listGroup.get_first_child();
+    let child = this.listGroup.get_first_child();
 
-  while (child) {
-    const next = child.get_next_sibling();
+    while (child) {
+      const next = child.get_next_sibling();
 
-    this.listGroup.remove(child);
+      this.listGroup.remove(child);
 
-    child = next;
+      child = next;
+    }
   }
-}
 
   private showLoading(loading: boolean): void {
     if (this.loadingSpinner) {
