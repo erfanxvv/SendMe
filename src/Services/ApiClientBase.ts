@@ -142,7 +142,7 @@ export class ApiClientBase {
       
       message.request_headers.append("Accept", "application/json");
       message.request_headers.append("X-Requested-With", "XMLHttpRequest");
-      message.request_headers.append("User-Agent", "MyApp/1.0");
+      message.request_headers.append("User-Agent", "SendMe/1.0");
 
       this.session.send_and_read_async(
         message,

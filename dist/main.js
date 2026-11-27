@@ -5312,6 +5312,7 @@ var SetupWizard;
 var init_setupWizard = __esm({
   "src/Pages/setupWizard.ts"() {
     "use strict";
+    init_paths();
     SetupWizard = class {
       window;
       stack;
@@ -5347,7 +5348,7 @@ var init_setupWizard = __esm({
           margin_top: 32,
           margin_bottom: 32
         });
-        const icon = Gtk10.Image.new_from_file("assets/SendmeApp.png");
+        const icon = Gtk10.Image.new_from_file(assetPath("SendmeApp.png"));
         icon.set_pixel_size(128);
         box.append(icon);
         const title = new Gtk10.Label({
@@ -5770,7 +5771,6 @@ var require_main = __commonJS({
       }
       showLogin(parentWindow = null) {
         if (this.isLoginShown) return;
-        this.isLoginShown = true;
         const target = parentWindow || this.mainWindow;
         if (!target) {
           print("No target window for login");
@@ -6054,6 +6054,20 @@ var require_main = __commonJS({
           subtitle: `Connected to ${deviceIp}`
         });
         headerBar.set_title_widget(titleWidget);
+        const loginButton = new Gtk11.Button({
+          icon_name: this.settingsStore.loginUser ? "avatar-default-symbolic" : "system-users-symbolic",
+          tooltip_text: this.settingsStore.loginUser ? "Account" : "Login",
+          valign: Gtk11.Align.CENTER
+        });
+        loginButton.add_css_class("flat");
+        loginButton.connect("clicked", () => {
+          if (!this.settingsStore.loginUser) {
+            this.showLogin();
+          } else {
+            this.showAccountDialog();
+          }
+        });
+        headerBar.pack_end(loginButton);
         const statusBox = new Gtk11.Box({
           orientation: Gtk11.Orientation.HORIZONTAL,
           spacing: 6
@@ -6090,7 +6104,10 @@ var require_main = __commonJS({
         if (receivePageObj) {
           receivePageObj.set_icon_name("network-wireless-symbolic");
         }
-        const smsPage = new SmsPage(this.pairManager, this.tcpClient).createSmsPage();
+        const smsPage = new SmsPage(
+          this.pairManager,
+          this.tcpClient
+        ).createSmsPage();
         viewStack.add_titled(smsPage, "sms", "SMS");
         const smsPageObj = viewStack.get_page(smsPage);
         if (smsPageObj) {
@@ -6164,6 +6181,78 @@ var require_main = __commonJS({
           this.mainWindow.present();
         }
         this.setupTray();
+      }
+      showAccountDialog() {
+        const user = this.settingsStore.username;
+        if (!user) return;
+        const dialog = new Adw4.MessageDialog({
+          heading: "Your Account",
+          body: "Welcome to SendMe!",
+          transient_for: this.mainWindow
+        });
+        const content = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
+          spacing: 12
+        });
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        const avatar = new Gtk11.Image({
+          icon_name: "avatar-default-symbolic",
+          pixel_size: 64,
+          halign: Gtk11.Align.CENTER
+        });
+        content.append(avatar);
+        const username = new Gtk11.Label({
+          label: user ?? "SendMe User",
+          halign: Gtk11.Align.CENTER
+        });
+        username.add_css_class("title-2");
+        content.append(username);
+        const separator = new Gtk11.Separator({
+          orientation: Gtk11.Orientation.HORIZONTAL
+        });
+        content.append(separator);
+        const coffeeTitle = new Gtk11.Label({
+          label: "\u2615 Support SendMe",
+          halign: Gtk11.Align.CENTER
+        });
+        coffeeTitle.add_css_class("title-3");
+        content.append(coffeeTitle);
+        const coffeeDescription = new Gtk11.Label({
+          label: "Enjoying SendMe? Support its development by buying me a coffee!",
+          wrap: true,
+          justify: Gtk11.Justification.CENTER,
+          halign: Gtk11.Align.CENTER
+        });
+        coffeeDescription.add_css_class("dim-label");
+        content.append(coffeeDescription);
+        const donationBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.HORIZONTAL,
+          spacing: 12,
+          homogeneous: true
+        });
+        donationBox.set_halign(Gtk11.Align.CENTER);
+        const coffee5 = new Gtk11.Button({
+          label: "\u2615 $5",
+          hexpand: true
+        });
+        coffee5.add_css_class("suggested-action");
+        coffee5.connect("clicked", () => {
+        });
+        const coffee10 = new Gtk11.Button({
+          label: "\u2615 $10",
+          hexpand: true
+        });
+        coffee10.connect("clicked", () => {
+        });
+        donationBox.append(coffee5);
+        donationBox.append(coffee10);
+        content.append(donationBox);
+        dialog.set_extra_child(content);
+        dialog.add_response("close", "Close");
+        dialog.set_default_response("close");
+        dialog.set_close_response("close");
+        dialog.present();
       }
       cleanup() {
         if (this.sendPage) {

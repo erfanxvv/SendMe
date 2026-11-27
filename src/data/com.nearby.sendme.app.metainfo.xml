@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+
+  <id>com.nearby.sendme.app</id>
+
+  <name>SendMe</name>
+  <summary>Share files across your devices</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <launchable type="desktop-id">
+    com.nearby.sendme.app.desktop
+  </launchable>
+
+  <provides>
+    <id>com.nearby.sendme.app</id>
+  </provides>
+
+  <releases>
+    <release version="0.1.0-beta.1" date="2026-11-26">
+      <description>
+        <p>Initial beta release of SendMe.</p>
+      </description>
+    </release>
+  </releases>
+
+</component>

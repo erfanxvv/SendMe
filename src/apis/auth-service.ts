@@ -1,5 +1,5 @@
 import { ApiClientBase } from '../Services/ApiClientBase';
-import { SettingsStore } from './settings-store';
+import { SettingsStore } from '../Core/settings-store';
 
 interface LoginResponse {
   access?: string;

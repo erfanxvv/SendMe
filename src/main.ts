@@ -10,7 +10,7 @@ import { ReceivePage } from "./Pages/receive-page";
 import { MusicPage } from "./Pages/music-page";
 import { SettingsPage } from "./Pages/settings-page";
 import { CameraPage } from "./Pages/camera-page";
-import { AuthService } from "./Core/auth-service";
+import { AuthService } from "./apis/auth-service";
 import { SettingsStore } from "./Core/settings-store";
 import { ApiClientBase } from "./Services/ApiClientBase";
 import { LoginDialog } from "./Pages/login";
@@ -41,7 +41,6 @@ class SendMeApp {
   private discoveryCallback: ((device: PairedDevice) => void) | null = null;
   private tcpClient: TcpClient | null = null;
   private tray: TrayIcon | null = null;
-  
 
   constructor() {
     // Initialize PairManager and DiscoveryService
@@ -190,7 +189,7 @@ class SendMeApp {
   }
   private showLogin(parentWindow: Gtk.Window | null = null): void {
     if (this.isLoginShown) return;
-    this.isLoginShown = true;
+    // this.isLoginShown = true;
 
     const target = parentWindow || this.mainWindow;
     if (!target) {
@@ -565,27 +564,55 @@ class SendMeApp {
     });
 
     const headerBar = new Adw.HeaderBar();
+
     const titleWidget = new Adw.WindowTitle({
       title: `SendMe - ${deviceName}`,
       subtitle: `Connected to ${deviceIp}`,
     });
+
     headerBar.set_title_widget(titleWidget);
 
-    // Add device status indicator
+    // Login button
+    const loginButton = new Gtk.Button({
+      icon_name: this.settingsStore.loginUser
+        ? "avatar-default-symbolic"
+        : "system-users-symbolic",
+      tooltip_text: this.settingsStore.loginUser ? "Account" : "Login",
+      valign: Gtk.Align.CENTER,
+    });
+
+    loginButton.add_css_class("flat");
+
+    loginButton.connect("clicked", () => {
+      if (!this.settingsStore.loginUser) {
+        this.showLogin();
+      } else {
+        this.showAccountDialog();
+      }
+    });
+
+    headerBar.pack_end(loginButton);
+
+    // Device status indicator
     const statusBox = new Gtk.Box({
       orientation: Gtk.Orientation.HORIZONTAL,
       spacing: 6,
     });
+
     const statusIcon = new Gtk.Image({
       icon_name: "network-wireless-symbolic",
       pixel_size: 16,
     });
+
     const statusLabel = new Gtk.Label({
       label: "● Online",
     });
+
     statusLabel.add_css_class("accent");
+
     statusBox.append(statusIcon);
     statusBox.append(statusLabel);
+
     headerBar.pack_end(statusBox);
 
     const viewStack = new Adw.ViewStack({
@@ -613,7 +640,10 @@ class SendMeApp {
       receivePageObj.set_icon_name("network-wireless-symbolic");
     }
 
-    const smsPage = new SmsPage(this.pairManager, this.tcpClient!).createSmsPage();
+    const smsPage = new SmsPage(
+      this.pairManager,
+      this.tcpClient!,
+    ).createSmsPage();
     viewStack.add_titled(smsPage, "sms", "SMS");
     const smsPageObj = viewStack.get_page(smsPage);
     if (smsPageObj) {
@@ -707,6 +737,112 @@ class SendMeApp {
     this.setupTray();
   }
 
+  private showAccountDialog(): void {
+    const user = this.settingsStore.username;
+
+    if (!user) return;
+
+    const dialog = new Adw.MessageDialog({
+      heading: "Your Account",
+      body: "Welcome to SendMe!",
+      transient_for: this.mainWindow,
+    });
+
+    // User information
+    const content = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 12,
+    });
+
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+
+    const avatar = new Gtk.Image({
+      icon_name: "avatar-default-symbolic",
+      pixel_size: 64,
+      halign: Gtk.Align.CENTER,
+    });
+
+    content.append(avatar);
+
+    const username = new Gtk.Label({
+      label: user ?? "SendMe User",
+      halign: Gtk.Align.CENTER,
+    });
+
+    username.add_css_class("title-2");
+    content.append(username);
+
+     
+
+    // Coffee section
+    const separator = new Gtk.Separator({
+      orientation: Gtk.Orientation.HORIZONTAL,
+    });
+
+    content.append(separator);
+
+    const coffeeTitle = new Gtk.Label({
+      label: "☕ Support SendMe",
+      halign: Gtk.Align.CENTER,
+    });
+
+    coffeeTitle.add_css_class("title-3");
+    content.append(coffeeTitle);
+
+    const coffeeDescription = new Gtk.Label({
+      label: "Enjoying SendMe? Support its development by buying me a coffee!",
+      wrap: true,
+      justify: Gtk.Justification.CENTER,
+      halign: Gtk.Align.CENTER,
+    });
+
+    coffeeDescription.add_css_class("dim-label");
+    content.append(coffeeDescription);
+
+    // Donation buttons
+    const donationBox = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 12,
+      homogeneous: true,
+    });
+
+    donationBox.set_halign(Gtk.Align.CENTER);
+
+    const coffee5 = new Gtk.Button({
+      label: "☕ $5",
+      hexpand: true,
+    });
+
+    coffee5.add_css_class("suggested-action");
+
+    coffee5.connect("clicked", () => {
+      // TODO: Implement $5 donation
+    });
+
+    const coffee10 = new Gtk.Button({
+      label: "☕ $10",
+      hexpand: true,
+    });
+
+    coffee10.connect("clicked", () => {
+      // TODO: Implement $10 donation
+    });
+
+    donationBox.append(coffee5);
+    donationBox.append(coffee10);
+
+    content.append(donationBox);
+
+    dialog.set_extra_child(content);
+
+    dialog.add_response("close", "Close");
+    dialog.set_default_response("close");
+    dialog.set_close_response("close");
+
+    dialog.present();
+  }
+
   private cleanup(): void {
     if (this.sendPage) {
       this.sendPage.cleanup();
@@ -730,7 +866,7 @@ class SendMeApp {
 
     print(`Starting TCP client for ${device.ip}`);
 
-     console.log("main client")
+    console.log("main client");
     this.tcpClient = new TcpClient(device);
 
     // Start receiving immediately
@@ -747,9 +883,9 @@ class SendMeApp {
       console.log("PHONE EVENT:", event.event, event.data);
 
       if (event.event === "Test_Test") {
-         const notification = Notify.Notification.new(
+        const notification = Notify.Notification.new(
           "Incoming test event",
-           "test",
+          "test",
           null,
         );
         notification.show();
