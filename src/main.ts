@@ -22,6 +22,7 @@ import { SetupWizard } from "./Pages/setupWizard";
 import { TrayIcon } from "./Core/TrayIcon";
 import { assetPath } from "./Core/paths";
 import Notify from "gi://Notify";
+import { AppService } from "./apis/app_service";
 Adw.init();
 
 class SendMeApp {
@@ -29,6 +30,7 @@ class SendMeApp {
   private readonly settingsStore: SettingsStore;
   private readonly apiClient: ApiClientBase;
   private readonly authService: AuthService;
+  private readonly appService: AppService;
   private mainWindow: Adw.ApplicationWindow | null = null;
   private musicPage: MusicPage | null = null;
   private discoveryService: DiscoveryService;
@@ -56,22 +58,127 @@ class SendMeApp {
     });
 
     this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+      useBearerAuth: true,
+
       getAccessToken: () => this.settingsStore.accessToken,
-      getRefreshToken: () => this.settingsStore.refreshToken,
-      setTokens: (access, refresh) =>
-        this.settingsStore.saveTokens(access, refresh),
-      clearTokens: () => this.settingsStore.clearSession(),
+
+      setTokens: (accessToken, refreshToken) => {
+        this.settingsStore.accessToken = accessToken;
+      },
+
+      clearTokens: () => {
+        this.settingsStore.accessToken = "";
+      },
+
       onUnauthorized: () => {
         this.showLogin();
       },
     });
 
     this.authService = new AuthService(this.apiClient, this.settingsStore);
+    this.appService = new AppService(this.apiClient, this.settingsStore);
 
     // Load CSS after app is created but before activation
     this.loadCss();
 
     this.app.connect("activate", () => this.onActivate());
+  }
+
+  private async GetProService() {
+    try {
+      const data = await this.appService.GetAppServices();
+      
+
+      if (data && Array.isArray(data)) {
+        console.log("is array");
+        this.ShowServicesDialog(data, this.mainWindow!);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("GetProService error:", message);
+    }
+  }
+
+  private ShowServicesDialog(data: any[], parent: Gtk.Window) {
+    const dialog = new Gtk.Dialog({
+      title: "Available Services",
+      transient_for: parent,
+      modal: true,
+    });
+
+    dialog.set_default_size(500, 450);
+
+    dialog.add_button("Close", Gtk.ResponseType.CLOSE);
+
+    const content = dialog.get_content_area();
+
+    const listBox = new Gtk.ListBox({
+      selection_mode: Gtk.SelectionMode.NONE,
+    });
+
+    const scroll = new Gtk.ScrolledWindow({
+      vexpand: true,
+      hexpand: true,
+      min_content_height: 300,
+    });
+
+    scroll.set_child(listBox);
+    content.append(scroll);
+
+    data.forEach((service) => {
+      const row = new Gtk.ListBoxRow();
+
+      const box = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 6,
+        margin_top: 12,
+        margin_bottom: 12,
+        margin_start: 12,
+        margin_end: 12,
+      });
+
+      const name = new Gtk.Label({
+        label: service.name,
+        xalign: 0,
+        wrap: true,
+      });
+
+      name.add_css_class("heading");
+
+      const description = new Gtk.Label({
+        label: service.description || "No description available",
+        xalign: 0,
+        wrap: true,
+      });
+
+      description.add_css_class("dim-label");
+
+      const details = new Gtk.Label({
+        label: `Activation Code: ${service.serviceActivatedCode}`,
+        xalign: 0,
+      });
+
+      const status = new Gtk.Label({
+        label: service.isActive ? "Active" : "Inactive",
+        xalign: 0,
+      });
+
+      status.add_css_class(service.isActive ? "success" : "error");
+
+      box.append(name);
+      box.append(description);
+      box.append(details);
+      box.append(status);
+
+      row.set_child(box);
+      listBox.append(row);
+    });
+
+    dialog.connect("response", () => {
+      dialog.close();
+    });
+
+    dialog.present();
   }
 
   private setupTray(): void {
@@ -581,7 +688,18 @@ class SendMeApp {
       valign: Gtk.Align.CENTER,
     });
 
+    const proServiceButton = new Gtk.Button({
+      icon_name: "graphics-symbolic",
+      tooltip_text: "Pro Service",
+      valign: Gtk.Align.CENTER,
+    });
+
     loginButton.add_css_class("flat");
+    proServiceButton.add_css_class("flat");
+
+    proServiceButton.connect("clicked", () => {
+      this.GetProService();
+    });
 
     loginButton.connect("clicked", () => {
       if (!this.settingsStore.loginUser) {
@@ -592,6 +710,7 @@ class SendMeApp {
     });
 
     headerBar.pack_end(loginButton);
+    headerBar.pack_end(proServiceButton);
 
     // Device status indicator
     const statusBox = new Gtk.Box({
@@ -772,8 +891,6 @@ class SendMeApp {
 
     username.add_css_class("title-2");
     content.append(username);
-
-     
 
     // Coffee section
     const separator = new Gtk.Separator({

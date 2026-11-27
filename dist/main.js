@@ -4097,11 +4097,24 @@ var init_camera_page = __esm({
   }
 });
 
-// src/Core/auth-service.ts
+// src/Services/AppConfig.ts
+var AppConfig;
+var init_AppConfig = __esm({
+  "src/Services/AppConfig.ts"() {
+    "use strict";
+    AppConfig = class {
+      static AppKey = "0FfdIv9D8R7lHRdHWP2QOFs3a4OFzuLsCbpjx8npAYU=";
+      static AppName = "SendMe";
+    };
+  }
+});
+
+// src/apis/auth-service.ts
 var AuthService;
 var init_auth_service = __esm({
-  "src/Core/auth-service.ts"() {
+  "src/apis/auth-service.ts"() {
     "use strict";
+    init_AppConfig();
     AuthService = class {
       constructor(api, settings) {
         this.api = api;
@@ -4110,24 +4123,32 @@ var init_auth_service = __esm({
       api;
       settings;
       async login(username, password, remember = true) {
-        const response = await this.api.post("loginUser", {
-          "email": username,
-          "password": password
-        });
-        const data = response.data;
-        console.log(response);
-        const xsrfToken = data.xsrfToken ?? data.xsrfToken ?? "";
-        const sessionToken = data.sessionToken ?? data.sessionToken ?? "";
-        this.settings.username = data.username ?? username;
-        this.settings.rememberLogin = remember;
-        this.settings.loginUser = true;
-        return true;
+        try {
+          const response = await this.api.post("loginUserapp", {
+            email: username,
+            password,
+            appKey: AppConfig.AppKey,
+            appName: AppConfig.AppName
+          });
+          const data = response.data;
+          if (!data?.access_token) {
+            return false;
+          }
+          this.settings.accessToken = data.access_token;
+          this.settings.username = data.user.username ?? username;
+          this.settings.rememberLogin = remember;
+          this.settings.loginUser = true;
+          return true;
+        } catch (error) {
+          console.error("Login failed:", error);
+          return false;
+        }
       }
       logout() {
         this.settings.clearSession();
       }
       isLoggedIn() {
-        return true;
+        return this.settings.loginUser;
       }
     };
   }
@@ -4404,7 +4425,10 @@ var init_ApiClientBase = __esm({
       onUnauthorized;
       constructor(baseURL, options = {}) {
         this.baseURL = baseURL.replace(/\/+$/, "");
-        this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(/\/+$/, "");
+        this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(
+          /\/+$/,
+          ""
+        );
         this.enableCache = options.enableCache !== false;
         this.cacheTTL = options.cacheTTL ?? 5 * 60 * 1e3;
         this.timeoutMs = options.timeoutMs ?? 3e4;
@@ -4418,7 +4442,7 @@ var init_ApiClientBase = __esm({
         this.cookieJar = new Soup.CookieJar();
         this.cookieJar.set_accept_policy(Soup.CookieJarAcceptPolicy.ALWAYS);
         this.session.add_feature(this.cookieJar);
-        this.session.set_property("user-agent", "MyApp/1.0");
+        this.session.set_property("user-agent", "SendMe/1.0");
       }
       detectResponseType(message) {
         try {
@@ -4437,71 +4461,32 @@ var init_ApiClientBase = __esm({
         }
       }
       async fetchCsrfToken() {
-        return new Promise((resolve, reject) => {
-          const baseUrl = this.baseURL.replace(/\/api$/, "");
-          const url = `${baseUrl}/sanctum/csrf-cookie`;
-          console.log(`\u{1F510} Fetching CSRF from: ${url}`);
-          const message = Soup.Message.new("GET", url);
-          if (!message) {
-            reject(new Error("Failed to create CSRF request"));
-            return;
-          }
-          message.request_headers.append("Accept", "application/json");
-          message.request_headers.append("X-Requested-With", "XMLHttpRequest");
-          message.request_headers.append("User-Agent", "MyApp/1.0");
-          this.session.send_and_read_async(
-            message,
-            GLib7.PRIORITY_DEFAULT,
-            null,
-            (_session, result) => {
-              try {
-                const bytes = this.session.send_and_read_finish(result);
-                const status = message.get_status();
-                console.log(`\u{1F4E1} CSRF response status: ${status}`);
-                if (status === 204 || status >= 200 && status < 300) {
-                  let token = null;
-                  message.response_headers.foreach((name, value) => {
-                    if (name.toLowerCase() === "set-cookie") {
-                      console.log(`\u{1F4E1} Set-Cookie: ${value}`);
-                      const match = value.match(/XSRF-TOKEN=([^;]+)/);
-                      if (match) {
-                        try {
-                          token = decodeURIComponent(match[1]);
-                          console.log(`\u2705 XSRF token extracted: ${token.substring(0, 20)}...`);
-                        } catch {
-                          token = match[1];
-                          console.log(`\u2705 XSRF token extracted (raw): ${token.substring(0, 20)}...`);
-                        }
-                      }
-                    }
-                  });
-                  if (token) {
-                    this.xsrfToken = token;
-                    this.sessionInitialized = true;
-                    resolve();
-                    return;
-                  }
-                  GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 300, () => {
-                    const cookieToken = this.getXsrfTokenFromCookieJar();
-                    if (cookieToken) {
-                      this.xsrfToken = cookieToken;
-                      this.sessionInitialized = true;
-                      console.log(`\u2705 XSRF token from cookie jar: ${cookieToken.substring(0, 20)}...`);
-                    } else {
-                      console.warn("\u26A0\uFE0F No XSRF token found");
-                    }
-                    resolve();
-                    return GLib7.SOURCE_REMOVE;
-                  });
-                } else {
-                  reject(new Error(`Failed to fetch CSRF: ${status}`));
-                }
-              } catch (error) {
-                reject(error);
-              }
-            }
-          );
-        });
+        const baseUrl = this.baseURL.replace(/\/api$/, "");
+        const url = `${baseUrl}/sanctum/csrf-cookie`;
+        console.log(`Fetching CSRF: ${url}`);
+        const message = Soup.Message.new("GET", url);
+        if (!message) {
+          throw new Error("Failed to create CSRF request");
+        }
+        message.request_headers.append("Accept", "application/json");
+        await this.sendAsync(message, this.timeoutMs);
+        const status = message.get_status();
+        console.log("CSRF status:", status);
+        if (status < 200 || status >= 300) {
+          throw new Error(`CSRF request failed: ${status}`);
+        }
+        const cookies = this.cookieJar.all_cookies();
+        console.log(
+          "Cookies received:",
+          cookies.map((c) => c.name)
+        );
+        const xsrf = cookies.find((c) => c.name === "XSRF-TOKEN");
+        if (!xsrf) {
+          throw new Error("XSRF-TOKEN cookie not received");
+        }
+        this.xsrfToken = decodeURIComponent(xsrf.value);
+        this.sessionInitialized = true;
+        console.log("CSRF token successfully initialized");
       }
       getXsrfTokenFromCookieJar() {
         try {
@@ -4673,13 +4658,32 @@ var init_ApiClientBase = __esm({
             );
           }
         }
-        const bytes = await this.sendAsync(message, options.timeoutMs ?? this.timeoutMs);
+        const bytes = await this.sendAsync(
+          message,
+          options.timeoutMs ?? this.timeoutMs
+        );
         const responseType = options.responseType ?? this.detectResponseType(message);
         const data = this.parseResponseBody(bytes, responseType);
         const status = message.get_status();
         const statusText = message.get_reason_phrase() ?? "";
         const responseHeaders = this.readResponseHeaders(message);
-        console.log(`\u{1F4E1} Response status: ${status}, type: ${responseType} , data : ${data}`);
+        console.log(
+          `\u{1F4E1} Response status: ${status}, type: ${responseType} , data : ${data}`
+        );
+        const rawResponse = new TextDecoder().decode(bytes.toArray());
+        console.log("========== API DEBUG ==========");
+        console.log("URL:", url);
+        console.log("STATUS:", message.get_status());
+        console.log("RESPONSE:", rawResponse);
+        console.log(
+          "COOKIES:",
+          this.cookieJar.all_cookies().map((c) => ({
+            name: c.name,
+            domain: c.domain,
+            path: c.path
+          }))
+        );
+        console.log("===============================");
         if (status < 200 || status >= 300) {
           throw new HttpError(status, statusText, data);
         }
@@ -4688,6 +4692,16 @@ var init_ApiClientBase = __esm({
           data,
           headers: responseHeaders
         };
+      }
+      debugRequestCookies(url) {
+        try {
+          const uri = GLib7.Uri.parse(url, GLib7.UriFlags.NONE);
+          const cookies = this.cookieJar.get_cookies(uri, true) ?? "";
+          const names = cookies.split(";").map((cookie) => cookie.trim().split("=")[0]).filter(Boolean);
+          console.log("\u{1F36A} Cookies sent for request:", names);
+        } catch (error) {
+          console.warn("Cookie debug failed:", error);
+        }
       }
       buildHeaders(extraHeaders, body) {
         const headers = {
@@ -4724,7 +4738,9 @@ var init_ApiClientBase = __esm({
             console.log(`\u{1F36A} ${cookie.name} = ${cookie.value.substring(0, 50)}...`);
             console.log(`   Domain: ${cookie.domain}, Path: ${cookie.path}`);
           }
-          console.log(`\u{1F4CC} Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`);
+          console.log(
+            `\u{1F4CC} Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`
+          );
           console.log(`\u{1F4CC} Session initialized: ${this.sessionInitialized}`);
           console.log("=========================");
         } catch (error) {
@@ -4755,7 +4771,9 @@ var init_ApiClientBase = __esm({
             throw new Error("Failed to create login request");
           }
           const token = this.getXsrfToken();
-          console.log(`\u{1F4E1} Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`);
+          console.log(
+            `\u{1F4E1} Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`
+          );
           message.request_headers.append("Accept", "application/json");
           message.request_headers.append("Content-Type", "application/json");
           message.request_headers.append("X-Requested-With", "XMLHttpRequest");
@@ -4764,13 +4782,18 @@ var init_ApiClientBase = __esm({
           }
           const jsonBody = JSON.stringify(body);
           const bytes = new TextEncoder().encode(jsonBody);
-          message.set_request_body_from_bytes("application/json", new GLib7.Bytes(bytes));
+          message.set_request_body_from_bytes(
+            "application/json",
+            new GLib7.Bytes(bytes)
+          );
           const responseBytes = await this.sendAsync(message, this.timeoutMs);
           const status = message.get_status();
           const statusText = message.get_reason_phrase() ?? "";
           const responseText = new TextDecoder().decode(responseBytes.toArray());
           console.log(`\u{1F4E1} Login response status: ${status} ${statusText}`);
-          console.log(`\u{1F4E1} Login response body: ${responseText.substring(0, 200)}...`);
+          console.log(
+            `\u{1F4E1} Login response body: ${responseText.substring(0, 200)}...`
+          );
           if (status === 200) {
             try {
               const user = JSON.parse(responseText);
@@ -4805,10 +4828,14 @@ var init_ApiClientBase = __esm({
               if (item === void 0 || item === null) {
                 continue;
               }
-              parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+              parts.push(
+                `${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`
+              );
             }
           } else {
-            parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+            parts.push(
+              `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`
+            );
           }
         }
         if (parts.length > 0) {
@@ -4817,7 +4844,11 @@ var init_ApiClientBase = __esm({
         return url;
       }
       mergeQuery(params, filters) {
-        return { ...params, ...filters };
+        const query = { ...params };
+        for (const [key, value] of Object.entries(filters)) {
+          query[`filters[${key}]`] = value;
+        }
+        return query;
       }
       readResponseHeaders(message) {
         const headers = {};
@@ -4849,12 +4880,16 @@ var init_ApiClientBase = __esm({
         return await new Promise((resolve, reject) => {
           const cancellable = new Gio9.Cancellable();
           let finished = false;
-          const timeoutId = GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, timeoutMs, () => {
-            if (!finished) {
-              cancellable.cancel();
+          const timeoutId = GLib7.timeout_add(
+            GLib7.PRIORITY_DEFAULT,
+            timeoutMs,
+            () => {
+              if (!finished) {
+                cancellable.cancel();
+              }
+              return GLib7.SOURCE_REMOVE;
             }
-            return GLib7.SOURCE_REMOVE;
-          });
+          );
           this.session.send_and_read_async(
             message,
             GLib7.PRIORITY_DEFAULT,
@@ -5606,6 +5641,39 @@ var init_TrayIcon = __esm({
   }
 });
 
+// src/apis/app_service.ts
+var AppService;
+var init_app_service = __esm({
+  "src/apis/app_service.ts"() {
+    "use strict";
+    init_AppConfig();
+    AppService = class {
+      constructor(api, settings) {
+        this.api = api;
+        this.settings = settings;
+      }
+      api;
+      settings;
+      async GetAppServices() {
+        const response = await this.api.get(
+          "GetAppService",
+          {
+            appKey: AppConfig.AppKey,
+            appName: AppConfig.AppName
+          },
+          { "serviceActivatedCode": "SM_PRO" },
+          {
+            cache: false,
+            ttl: 5 * 60 * 1e3
+          }
+        );
+        console.log(response);
+        return response;
+      }
+    };
+  }
+});
+
 // src/main.ts
 import Gtk11 from "gi://Gtk?version=4.0";
 import Adw4 from "gi://Adw?version=1";
@@ -5633,12 +5701,14 @@ var require_main = __commonJS({
     init_setupWizard();
     init_TrayIcon();
     init_paths();
+    init_app_service();
     Adw4.init();
     var SendMeApp = class {
       app;
       settingsStore;
       apiClient;
       authService;
+      appService;
       mainWindow = null;
       musicPage = null;
       discoveryService;
@@ -5660,17 +5730,96 @@ var require_main = __commonJS({
           flags: Gio11.ApplicationFlags.FLAGS_NONE
         });
         this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+          useBearerAuth: true,
           getAccessToken: () => this.settingsStore.accessToken,
-          getRefreshToken: () => this.settingsStore.refreshToken,
-          setTokens: (access, refresh) => this.settingsStore.saveTokens(access, refresh),
-          clearTokens: () => this.settingsStore.clearSession(),
+          setTokens: (accessToken, refreshToken) => {
+            this.settingsStore.accessToken = accessToken;
+          },
+          clearTokens: () => {
+            this.settingsStore.accessToken = "";
+          },
           onUnauthorized: () => {
             this.showLogin();
           }
         });
         this.authService = new AuthService(this.apiClient, this.settingsStore);
+        this.appService = new AppService(this.apiClient, this.settingsStore);
         this.loadCss();
         this.app.connect("activate", () => this.onActivate());
+      }
+      async GetProService() {
+        try {
+          const data = await this.appService.GetAppServices();
+          if (data && Array.isArray(data)) {
+            console.log("is array");
+            this.ShowServicesDialog(data, this.mainWindow);
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error("GetProService error:", message);
+        }
+      }
+      ShowServicesDialog(data, parent) {
+        const dialog = new Gtk11.Dialog({
+          title: "Available Services",
+          transient_for: parent,
+          modal: true
+        });
+        dialog.set_default_size(500, 450);
+        dialog.add_button("Close", Gtk11.ResponseType.CLOSE);
+        const content = dialog.get_content_area();
+        const listBox = new Gtk11.ListBox({
+          selection_mode: Gtk11.SelectionMode.NONE
+        });
+        const scroll = new Gtk11.ScrolledWindow({
+          vexpand: true,
+          hexpand: true,
+          min_content_height: 300
+        });
+        scroll.set_child(listBox);
+        content.append(scroll);
+        data.forEach((service) => {
+          const row = new Gtk11.ListBoxRow();
+          const box = new Gtk11.Box({
+            orientation: Gtk11.Orientation.VERTICAL,
+            spacing: 6,
+            margin_top: 12,
+            margin_bottom: 12,
+            margin_start: 12,
+            margin_end: 12
+          });
+          const name = new Gtk11.Label({
+            label: service.name,
+            xalign: 0,
+            wrap: true
+          });
+          name.add_css_class("heading");
+          const description = new Gtk11.Label({
+            label: service.description || "No description available",
+            xalign: 0,
+            wrap: true
+          });
+          description.add_css_class("dim-label");
+          const details = new Gtk11.Label({
+            label: `Activation Code: ${service.serviceActivatedCode}`,
+            xalign: 0
+          });
+          const status = new Gtk11.Label({
+            label: service.isActive ? "Active" : "Inactive",
+            xalign: 0
+          });
+          status.add_css_class(service.isActive ? "success" : "error");
+          box.append(name);
+          box.append(description);
+          box.append(details);
+          box.append(status);
+          row.set_child(box);
+          listBox.append(row);
+        });
+        dialog.connect("response", () => {
+          dialog.close();
+        });
+        dialog.present();
       }
       setupTray() {
         this.tray = new TrayIcon({
@@ -6059,7 +6208,16 @@ var require_main = __commonJS({
           tooltip_text: this.settingsStore.loginUser ? "Account" : "Login",
           valign: Gtk11.Align.CENTER
         });
+        const proServiceButton = new Gtk11.Button({
+          icon_name: "graphics-symbolic",
+          tooltip_text: "Pro Service",
+          valign: Gtk11.Align.CENTER
+        });
         loginButton.add_css_class("flat");
+        proServiceButton.add_css_class("flat");
+        proServiceButton.connect("clicked", () => {
+          this.GetProService();
+        });
         loginButton.connect("clicked", () => {
           if (!this.settingsStore.loginUser) {
             this.showLogin();
@@ -6068,6 +6226,7 @@ var require_main = __commonJS({
           }
         });
         headerBar.pack_end(loginButton);
+        headerBar.pack_end(proServiceButton);
         const statusBox = new Gtk11.Box({
           orientation: Gtk11.Orientation.HORIZONTAL,
           spacing: 6

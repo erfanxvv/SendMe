@@ -70,13 +70,19 @@ export class ApiClientBase {
 
   private readonly getAccessToken?: () => string | null;
   private readonly getRefreshToken?: () => string | null;
-  private readonly setTokens?: (accessToken: string, refreshToken: string) => void;
+  private readonly setTokens?: (
+    accessToken: string,
+    refreshToken: string,
+  ) => void;
   private readonly clearTokens?: () => void;
   private readonly onUnauthorized?: () => void;
 
   constructor(baseURL: string, options: ApiClientOptions = {}) {
     this.baseURL = baseURL.replace(/\/+$/, "");
-    this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(/\/+$/, "");
+    this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(
+      /\/+$/,
+      "",
+    );
 
     this.enableCache = options.enableCache !== false;
     this.cacheTTL = options.cacheTTL ?? 5 * 60 * 1000;
@@ -96,18 +102,19 @@ export class ApiClientBase {
     this.cookieJar.set_accept_policy(Soup.CookieJarAcceptPolicy.ALWAYS);
     this.session.add_feature(this.cookieJar);
 
-    this.session.set_property("user-agent", "MyApp/1.0");
+    this.session.set_property("user-agent", "SendMe/1.0");
   }
 
- 
   private detectResponseType(message: Soup.Message): "json" | "text" | "bytes" {
     try {
-  
       const contentType = message.response_headers.get_content_type() ?? "";
-      
+
       console.log(`📡 Content-Type: "${contentType}"`);
 
-      if (contentType.includes("application/json") || contentType.includes("+json")) {
+      if (
+        contentType.includes("application/json") ||
+        contentType.includes("+json")
+      ) {
         return "json";
       }
 
@@ -125,95 +132,54 @@ export class ApiClientBase {
       return "text"; // Default to text
     }
   }
- 
+
   private async fetchCsrfToken(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const baseUrl = this.baseURL.replace(/\/api$/, "");
-      const url = `${baseUrl}/sanctum/csrf-cookie`;
+    const baseUrl = this.baseURL.replace(/\/api$/, "");
+    const url = `${baseUrl}/sanctum/csrf-cookie`;
 
-      console.log(`🔐 Fetching CSRF from: ${url}`);
+    console.log(`Fetching CSRF: ${url}`);
 
-      const message = Soup.Message.new("GET", url);
-      if (!message) {
-        reject(new Error("Failed to create CSRF request"));
-        return;
-      }
+    const message = Soup.Message.new("GET", url);
 
-      
-      message.request_headers.append("Accept", "application/json");
-      message.request_headers.append("X-Requested-With", "XMLHttpRequest");
-      message.request_headers.append("User-Agent", "SendMe/1.0");
+    if (!message) {
+      throw new Error("Failed to create CSRF request");
+    }
 
-      this.session.send_and_read_async(
-        message,
-        GLib.PRIORITY_DEFAULT,
-        null,
-        (_session, result) => {
-          try {
-            const bytes = this.session.send_and_read_finish(result);
-            const status = message.get_status();
+    message.request_headers.append("Accept", "application/json");
 
-            console.log(`📡 CSRF response status: ${status}`);
+    await this.sendAsync(message, this.timeoutMs);
 
-            if (status === 204 || (status >= 200 && status < 300)) {
-            
-              let token: string | null = null;
-              
-            
-              message.response_headers.foreach((name, value) => {
-                if (name.toLowerCase() === "set-cookie") {
-                  console.log(`📡 Set-Cookie: ${value}`);
-                  
-                  // Look for XSRF-TOKEN in this header
-                  const match = value.match(/XSRF-TOKEN=([^;]+)/);
-                  if (match) {
-                    try {
-                      token = decodeURIComponent(match[1]);
-                      console.log(`✅ XSRF token extracted: ${token.substring(0, 20)}...`);
-                    } catch {
-                      token = match[1];
-                      console.log(`✅ XSRF token extracted (raw): ${token.substring(0, 20)}...`);
-                    }
-                  }
-                }
-              });
+    const status = message.get_status();
 
-              if (token) {
-                this.xsrfToken = token;
-                this.sessionInitialized = true;
-                resolve();
-                return;
-              }
+    console.log("CSRF status:", status);
 
-           
-              GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
-                const cookieToken = this.getXsrfTokenFromCookieJar();
-                if (cookieToken) {
-                  this.xsrfToken = cookieToken;
-                  this.sessionInitialized = true;
-                  console.log(`✅ XSRF token from cookie jar: ${cookieToken.substring(0, 20)}...`);
-                } else {
-                  console.warn("⚠️ No XSRF token found");
-                }
-                resolve();
-                return GLib.SOURCE_REMOVE;
-              });
-            } else {
-              reject(new Error(`Failed to fetch CSRF: ${status}`));
-            }
-          } catch (error) {
-            reject(error);
-          }
-        },
-      );
-    });
+    if (status < 200 || status >= 300) {
+      throw new Error(`CSRF request failed: ${status}`);
+    }
+
+    const cookies = this.cookieJar.all_cookies();
+
+    console.log(
+      "Cookies received:",
+      cookies.map((c) => c.name),
+    );
+
+    const xsrf = cookies.find((c) => c.name === "XSRF-TOKEN");
+
+    if (!xsrf) {
+      throw new Error("XSRF-TOKEN cookie not received");
+    }
+
+    this.xsrfToken = decodeURIComponent(xsrf.value);
+    this.sessionInitialized = true;
+
+    console.log("CSRF token successfully initialized");
   }
-
   private getXsrfTokenFromCookieJar(): string | null {
     try {
       const cookies = this.cookieJar.all_cookies();
       console.log(`🍪 Cookie jar has ${cookies.length} cookies`);
-      
+
       for (const cookie of cookies) {
         if (cookie.name === "XSRF-TOKEN") {
           try {
@@ -290,14 +256,20 @@ export class ApiClientBase {
     return response.data;
   }
 
-  async post<T = unknown>(endpoint: string, body: RequestBody = {}): Promise<ApiResponse<T>> {
+  async post<T = unknown>(
+    endpoint: string,
+    body: RequestBody = {},
+  ): Promise<ApiResponse<T>> {
     await this.ensureCsrfToken();
     const response = await this.request<T>("POST", endpoint, { body });
     this.invalidateCache(endpoint);
     return response;
   }
 
-  async postWeb<T = unknown>(endpoint: string, body: RequestBody = {}): Promise<ApiResponse<T>> {
+  async postWeb<T = unknown>(
+    endpoint: string,
+    body: RequestBody = {},
+  ): Promise<ApiResponse<T>> {
     const baseURL = this.confirmPasswordBaseURL ?? MainUrls.ConfirmPasswordUrl;
     const response = await this.request<T>("POST", endpoint, {
       body,
@@ -308,14 +280,20 @@ export class ApiClientBase {
     return response;
   }
 
-  async put<T = unknown>(endpoint: string, body: RequestBody = {}): Promise<ApiResponse<T>> {
+  async put<T = unknown>(
+    endpoint: string,
+    body: RequestBody = {},
+  ): Promise<ApiResponse<T>> {
     await this.ensureCsrfToken();
     const response = await this.request<T>("PUT", endpoint, { body });
     this.invalidateCache(endpoint);
     return response;
   }
 
-  async patch<T = unknown>(endpoint: string, body: RequestBody = {}): Promise<ApiResponse<T>> {
+  async patch<T = unknown>(
+    endpoint: string,
+    body: RequestBody = {},
+  ): Promise<ApiResponse<T>> {
     await this.ensureCsrfToken();
     const response = await this.request<T>("PATCH", endpoint, { body });
     this.invalidateCache(endpoint);
@@ -427,6 +405,7 @@ export class ApiClientBase {
       throw new Error(`Failed to create request for ${method} ${url}`);
     }
 
+     
     const headers = this.buildHeaders(options.headers, options.body);
 
     console.log(`📡 Headers:`, JSON.stringify(headers, null, 2));
@@ -435,7 +414,11 @@ export class ApiClientBase {
       message.request_headers.append(key, value);
     }
 
-    if (options.body !== undefined && options.body !== null && method !== "GET") {
+    if (
+      options.body !== undefined &&
+      options.body !== null &&
+      method !== "GET"
+    ) {
       if (options.body instanceof Uint8Array) {
         message.set_request_body_from_bytes(
           "application/octet-stream",
@@ -452,14 +435,36 @@ export class ApiClientBase {
       }
     }
 
-    const bytes = await this.sendAsync(message, options.timeoutMs ?? this.timeoutMs);
-    const responseType = options.responseType ?? this.detectResponseType(message);
+    const bytes = await this.sendAsync(
+      message,
+      options.timeoutMs ?? this.timeoutMs,
+    );
+    const responseType =
+      options.responseType ?? this.detectResponseType(message);
     const data = this.parseResponseBody<T>(bytes, responseType);
     const status = message.get_status();
     const statusText = message.get_reason_phrase() ?? "";
     const responseHeaders = this.readResponseHeaders(message);
 
-    console.log(`📡 Response status: ${status}, type: ${responseType} , data : ${data}`);
+    console.log(
+      `📡 Response status: ${status}, type: ${responseType} , data : ${data}`,
+    );
+
+    const rawResponse = new TextDecoder().decode(bytes.toArray());
+
+    console.log("========== API DEBUG ==========");
+    console.log("URL:", url);
+    console.log("STATUS:", message.get_status());
+    console.log("RESPONSE:", rawResponse);
+    console.log(
+      "COOKIES:",
+      this.cookieJar.all_cookies().map((c) => ({
+        name: c.name,
+        domain: c.domain,
+        path: c.path,
+      })),
+    );
+    console.log("===============================");
 
     if (status < 200 || status >= 300) {
       throw new HttpError(status, statusText, data);
@@ -470,6 +475,22 @@ export class ApiClientBase {
       data,
       headers: responseHeaders,
     };
+  }
+
+  private debugRequestCookies(url: string): void {
+    try {
+      const uri = GLib.Uri.parse(url, GLib.UriFlags.NONE);
+      const cookies = this.cookieJar.get_cookies(uri, true) ?? "";
+
+      const names = cookies
+        .split(";")
+        .map((cookie) => cookie.trim().split("=")[0])
+        .filter(Boolean);
+
+      console.log("🍪 Cookies sent for request:", names);
+    } catch (error) {
+      console.warn("Cookie debug failed:", error);
+    }
   }
 
   private buildHeaders(
@@ -511,13 +532,15 @@ export class ApiClientBase {
       console.log("=== Cookie Jar Debug ===");
       const cookies = this.cookieJar.all_cookies();
       console.log(`📦 Cookie jar has ${cookies.length} cookies`);
-      
+
       for (const cookie of cookies) {
         console.log(`🍪 ${cookie.name} = ${cookie.value.substring(0, 50)}...`);
         console.log(`   Domain: ${cookie.domain}, Path: ${cookie.path}`);
       }
-      
-      console.log(`📌 Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + '...' : 'NOT SET'}`);
+
+      console.log(
+        `📌 Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`,
+      );
       console.log(`📌 Session initialized: ${this.sessionInitialized}`);
       console.log("=========================");
     } catch (error) {
@@ -534,7 +557,7 @@ export class ApiClientBase {
   async loginUser(email: string, password: string): Promise<any> {
     try {
       console.log("🔄 Starting login...");
-      
+
       // Ensure CSRF token is fetched
       await this.ensureCsrfToken();
 
@@ -545,7 +568,7 @@ export class ApiClientBase {
         email: email,
         password: password,
         appKey: "kE1vAoZ6p9woFMk6UUTle+yD5nwEeDYUO4siHKf4fn0=",
-        appName: "Soundora"
+        appName: "Soundora",
       };
 
       console.log(`📡 POST ${url}`);
@@ -558,7 +581,9 @@ export class ApiClientBase {
 
       // Get token
       const token = this.getXsrfToken();
-      console.log(`📡 Using XSRF token: ${token ? token.substring(0, 20) + '...' : 'NO TOKEN'}`);
+      console.log(
+        `📡 Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`,
+      );
 
       // Set headers
       message.request_headers.append("Accept", "application/json");
@@ -571,7 +596,10 @@ export class ApiClientBase {
       // Set body
       const jsonBody = JSON.stringify(body);
       const bytes = new TextEncoder().encode(jsonBody);
-      message.set_request_body_from_bytes("application/json", new GLib.Bytes(bytes));
+      message.set_request_body_from_bytes(
+        "application/json",
+        new GLib.Bytes(bytes),
+      );
 
       // Send
       const responseBytes = await this.sendAsync(message, this.timeoutMs);
@@ -580,7 +608,9 @@ export class ApiClientBase {
       const responseText = new TextDecoder().decode(responseBytes.toArray());
 
       console.log(`📡 Login response status: ${status} ${statusText}`);
-      console.log(`📡 Login response body: ${responseText.substring(0, 200)}...`);
+      console.log(
+        `📡 Login response body: ${responseText.substring(0, 200)}...`,
+      );
 
       if (status === 200) {
         try {
@@ -601,8 +631,14 @@ export class ApiClientBase {
     }
   }
 
-  private buildUrl(baseURL: string, endpoint: string, query?: QueryParams): string {
-    const normalizedEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  private buildUrl(
+    baseURL: string,
+    endpoint: string,
+    query?: QueryParams,
+  ): string {
+    const normalizedEndpoint = endpoint.startsWith("/")
+      ? endpoint
+      : `/${endpoint}`;
     let url = `${baseURL}${normalizedEndpoint}`;
 
     if (!query) {
@@ -621,10 +657,14 @@ export class ApiClientBase {
           if (item === undefined || item === null) {
             continue;
           }
-          parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+          parts.push(
+            `${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`,
+          );
         }
       } else {
-        parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+        parts.push(
+          `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`,
+        );
       }
     }
 
@@ -635,9 +675,15 @@ export class ApiClientBase {
     return url;
   }
 
-  private mergeQuery(params: QueryParams, filters: Filters): QueryParams {
-    return { ...params, ...filters };
-  }
+ private mergeQuery(params: QueryParams, filters: Filters): QueryParams {
+    const query: Record<string, any> = { ...params };
+
+    for (const [key, value] of Object.entries(filters)) {
+        query[`filters[${key}]`] = value;
+    }
+
+    return query;
+}
 
   private readResponseHeaders(message: Soup.Message): Record<string, string> {
     const headers: Record<string, string> = {};
@@ -649,7 +695,7 @@ export class ApiClientBase {
 
   private parseResponseBody<T>(
     bytes: GLib.Bytes,
-    responseType: "json" | "text" | "bytes"
+    responseType: "json" | "text" | "bytes",
   ): T {
     const raw = bytes.toArray();
 
@@ -675,17 +721,24 @@ export class ApiClientBase {
     }
   }
 
-  private async sendAsync(message: Soup.Message, timeoutMs: number): Promise<GLib.Bytes> {
+  private async sendAsync(
+    message: Soup.Message,
+    timeoutMs: number,
+  ): Promise<GLib.Bytes> {
     return await new Promise<GLib.Bytes>((resolve, reject) => {
       const cancellable = new Gio.Cancellable();
       let finished = false;
 
-      const timeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, timeoutMs, () => {
-        if (!finished) {
-          cancellable.cancel();
-        }
-        return GLib.SOURCE_REMOVE;
-      });
+      const timeoutId = GLib.timeout_add(
+        GLib.PRIORITY_DEFAULT,
+        timeoutMs,
+        () => {
+          if (!finished) {
+            cancellable.cancel();
+          }
+          return GLib.SOURCE_REMOVE;
+        },
+      );
 
       this.session.send_and_read_async(
         message,
