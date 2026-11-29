@@ -25,7 +25,7 @@ modules:
       - install -Dm644 assets/SendmeApp.png /app/lib/sendme/assets/SendmeApp.png
 
       # AppStream metadata
-      - install -Dm644 data/com.nearby.sendme.app.metainfo.xml /app/share/metainfo/com.nearby.sendme.app.metainfo.xml
+      - install -Dm644 src/data/com.nearby.sendme.app.metainfo.xml /app/share/metainfo/com.nearby.sendme.app.metainfo.xml
 
       # GSettings schema
       - install -Dm644 com.nearby.sendme.app.gschema.xml /app/share/glib-2.0/schemas/com.nearby.sendme.app.gschema.xml

@@ -87,7 +87,6 @@ class SendMeApp {
   private async GetProService() {
     try {
       const data = await this.appService.GetAppServices();
-      
 
       if (data && Array.isArray(data)) {
         console.log("is array");
@@ -688,6 +687,14 @@ class SendMeApp {
       valign: Gtk.Align.CENTER,
     });
 
+    loginButton.connect("clicked", () => {
+      if (!this.settingsStore.loginUser) {
+        this.showLogin();
+      } else {
+        this.showAccountDialog();
+      }
+    });
+
     const proServiceButton = new Gtk.Button({
       icon_name: "graphics-symbolic",
       tooltip_text: "Pro Service",
@@ -701,16 +708,38 @@ class SendMeApp {
       this.GetProService();
     });
 
-    loginButton.connect("clicked", () => {
-      if (!this.settingsStore.loginUser) {
-        this.showLogin();
-      } else {
-        this.showAccountDialog();
-      }
+    const aboutButton = new Gtk.Button({
+      icon_name: "help-about-symbolic",
+      tooltip_text: "About SendMe",
+      valign: Gtk.Align.CENTER,
+    });
+
+    aboutButton.connect("clicked", () => {
+      const aboutWindow = new Adw.AboutWindow({
+        transient_for: this.mainWindow, // Your main window
+        modal: true,
+        application_name: "SendMe",
+        application_icon: "com.nearby.sendme.app",
+        developer_name: "Nearby",
+        version: "1.0.1-beta",
+        comments:
+          "A simple and fast file-sharing application for Linux and Android.",
+        website: "https://github.com/erfanxvv/SendMe",
+        developers: ["Nearby"],
+        copyright: "© 2026 SendMe",
+      });
+
+      aboutWindow.add_link(
+        "GitHub Repository",
+        "https://github.com/erfanxvv/SendMe",
+      );
+
+      aboutWindow.present();
     });
 
     headerBar.pack_end(loginButton);
     headerBar.pack_end(proServiceButton);
+    headerBar.pack_end(aboutButton);
 
     // Device status indicator
     const statusBox = new Gtk.Box({

@@ -1,6 +1,6 @@
 {
   "name": "sendme",
-  "version": "0.1.0-beta.1",
+  "version": "v1.0.1-beta",
   "description": "SendMe - File sharing application",
   "private": true,
   "main": "index.js",
