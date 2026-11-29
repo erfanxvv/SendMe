@@ -104,6 +104,70 @@
     </div>
   </section>
 
+ <section class="screenshots" id="screenshots">
+
+    <div class="gallery-heading">
+        <span class="eyebrow">A CLOSER LOOK</span>
+        <h2>Meet SendMe.</h2>
+        <p>Designed to bring your Android phone and Linux desktop together.</p>
+    </div>
+
+    <!-- Android -->
+    <div class="gallery-group">
+        <div class="gallery-label">
+            <div>
+                <span class="gallery-number">01</span>
+                <h3>Android</h3>
+            </div>
+            <span>Mobile experience</span>
+        </div>
+
+        <div class="android-previews">
+
+            <button class="android-frame" type="button">
+                <img src="./android_screenshot1.png"
+                     alt="SendMe Android interface">
+                <span class="preview-overlay">View screenshot ↗</span>
+            </button>
+
+            <button class="android-frame" type="button">
+                <img src="./android_screenshot2.png"
+                     alt="SendMe Android interface">
+                <span class="preview-overlay">View screenshot ↗</span>
+            </button>
+
+        </div>
+    </div>
+
+    <!-- Linux -->
+    <div class="gallery-group linux-gallery">
+        <div class="gallery-label">
+            <div>
+                <span class="gallery-number">02</span>
+                <h3>Linux Desktop</h3>
+            </div>
+            <span>Desktop experience</span>
+        </div>
+
+        <div class="linux-previews">
+
+            <button class="linux-frame" type="button">
+                <img src="./linux_screenshot1.png"
+                     alt="SendMe Linux desktop interface">
+                <span class="preview-overlay">View screenshot ↗</span>
+            </button>
+
+            <button class="linux-frame" type="button">
+                <img src="./linux_screenshot2.png"
+                     alt="SendMe Linux desktop interface">
+                <span class="preview-overlay">View screenshot ↗</span>
+            </button>
+
+        </div>
+    </div>
+
+</section>
+
   <section class="trust">
     <span>MADE FOR EVERYDAY CONNECTION</span>
     <span>LINUX</span>
@@ -210,5 +274,9 @@
   <span>© <span id="year"></span> SendMe</span>
 </footer>
 
+<div class="image-modal" id="imageModal">
+    <button id="closeImageModal" aria-label="Close">&times;</button>
+    <img id="modalImage" src="" alt="Application preview">
+</div>
 </body>
 </html>

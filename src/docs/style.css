@@ -508,3 +508,296 @@ footer .brand { color: var(--text); font-size: 17px; }
   footer { padding: 22px 18px; flex-wrap: wrap; gap: 14px; }
   footer span:nth-child(2) { display: none; }
 }
+
+.image-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(0, 0, 0, 0.9);
+    align-items: center;
+    justify-content: center;
+    padding: 25px;
+}
+
+.image-modal.active {
+    display: flex;
+}
+
+.image-modal img {
+    max-width: 95%;
+    max-height: 90vh;
+    object-fit: contain;
+    border-radius: 12px;
+}
+
+.image-modal button {
+    position: absolute;
+    top: 20px;
+    right: 30px;
+    font-size: 38px;
+    color: white;
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+/* ==========================
+   SENDME SCREENSHOT GALLERY
+========================== */
+
+.screenshots {
+    max-width: 1180px;
+    margin: auto;
+    padding: 110px 25px;
+}
+
+.gallery-heading {
+    text-align: center;
+    max-width: 600px;
+    margin: 0 auto 85px;
+}
+
+.gallery-heading h2 {
+    font: 700 clamp(38px, 5vw, 58px)/1.1 'Space Grotesk';
+    letter-spacing: -2px;
+    margin: 18px 0;
+}
+
+.gallery-heading p {
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.8;
+}
+
+.gallery-group {
+    margin-bottom: 85px;
+}
+
+.gallery-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 30px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 18px;
+}
+
+.gallery-label > div {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.gallery-number {
+    color: var(--orange);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.gallery-label h3 {
+    font: 600 21px 'Space Grotesk';
+    margin: 0;
+}
+
+.gallery-label > span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* Android previews */
+
+.android-previews {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 45px;
+    padding: 15px 0;
+}
+
+.android-frame {
+    position: relative;
+    width: 235px;
+    height: 465px;
+    padding: 8px;
+    border: 1px solid #554b42;
+    border-radius: 30px;
+    background: #171513;
+    overflow: hidden;
+    cursor: zoom-in;
+    box-shadow: 0 25px 60px rgba(0,0,0,.2);
+    transition: transform .3s ease, box-shadow .3s ease;
+}
+
+.android-frame img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: contain;
+    border-radius: 22px;
+}
+
+.android-frame:hover {
+    transform: translateY(-8px);
+    box-shadow: 0 30px 70px rgba(255,118,46,.13);
+}
+
+/* Linux previews */
+
+.linux-previews {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 25px;
+}
+
+.linux-frame {
+    position: relative;
+    width: 100%;
+    height: 310px;
+    padding: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    cursor: zoom-in;
+    box-shadow: 0 15px 40px rgba(0,0,0,.12);
+    transition: transform .3s ease, border-color .3s ease;
+}
+
+.linux-frame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+}
+
+.linux-frame:hover {
+    transform: translateY(-6px);
+    border-color: var(--orange);
+}
+
+/* Hover overlay */
+
+.preview-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 13, 12, .65);
+    color: white;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity .25s ease;
+}
+
+.android-frame:hover .preview-overlay,
+.linux-frame:hover .preview-overlay {
+    opacity: 1;
+}
+
+/* Responsive */
+
+@media(max-width: 700px) {
+    .screenshots {
+        padding: 75px 18px;
+    }
+
+    .gallery-heading {
+        margin-bottom: 55px;
+    }
+
+    .android-previews {
+        gap: 15px;
+    }
+
+    .android-frame {
+        width: min(45%, 220px);
+        height: 380px;
+    }
+
+    .linux-previews {
+        grid-template-columns: 1fr;
+    }
+
+    .linux-frame {
+        height: 260px;
+    }
+
+    .gallery-group {
+        margin-bottom: 60px;
+    }
+}
+
+@media(max-width: 420px) {
+    .android-frame {
+        height: 310px;
+        border-radius: 22px;
+        padding: 5px;
+    }
+
+    .android-frame img {
+        border-radius: 17px;
+    }
+
+    .gallery-label > span {
+        font-size: 9px;
+    }
+}
+
+/* ==========================
+   IMAGE LIGHTBOX
+========================== */
+
+.image-modal {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(8, 7, 6, .94);
+    align-items: center;
+    justify-content: center;
+    padding: 35px;
+    backdrop-filter: blur(12px);
+}
+
+.image-modal.active {
+    display: flex;
+}
+
+.image-modal img {
+    max-width: 92vw;
+    max-height: 85vh;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 12px;
+    box-shadow: 0 20px 80px rgba(0,0,0,.5);
+}
+
+.image-modal button {
+    position: absolute;
+    top: 20px;
+    right: 30px;
+    width: 45px;
+    height: 45px;
+    border-radius: 50%;
+    border: 1px solid #ffffff35;
+    background: #ffffff12;
+    color: white;
+    font-size: 28px;
+    cursor: pointer;
+}
+
+@media(max-width: 600px) {
+    .image-modal {
+        padding: 15px;
+    }
+
+    .image-modal img {
+        max-width: 96vw;
+        max-height: 80vh;
+    }
+}
