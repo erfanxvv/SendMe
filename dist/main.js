@@ -1586,7 +1586,8 @@ var init_send_page = __esm({
       totalSizeLabel = null;
       fileCountLabel = null;
       clearButton = null;
-      mainBox = null;
+      deviceStatusLabel = null;
+      deviceStatusIcon = null;
       discoveryService;
       constructor(discoveryService, pairManager, tcpClient) {
         this.discoveryService = discoveryService;
@@ -1597,43 +1598,42 @@ var init_send_page = __esm({
         }
       }
       createSendPage() {
-        this.mainBox = new Gtk3.Box({
+        const mainBox = new Gtk3.Box({
           orientation: Gtk3.Orientation.VERTICAL,
-          spacing: 18,
+          spacing: 20,
           margin_top: 24,
           margin_bottom: 24,
-          margin_start: 24,
-          margin_end: 24
+          margin_start: 32,
+          margin_end: 32
         });
-        const headerBox = this.createHeaderSection();
-        this.mainBox.append(headerBox);
-        const deviceStatus = this.createDeviceStatus();
-        this.mainBox.append(deviceStatus);
+        mainBox.append(this.createHeaderSection());
+        mainBox.append(this.createDeviceStatus());
         this.dropArea = this.createDropArea();
-        this.mainBox.append(this.dropArea);
-        const listBox = this.createFileList();
-        this.mainBox.append(listBox);
-        const actionBox = this.createActionButtons();
-        this.mainBox.append(actionBox);
-        const statusBox = this.createStatusSection();
-        this.mainBox.append(statusBox);
+        mainBox.append(this.dropArea);
+        mainBox.append(this.createFileList());
+        mainBox.append(this.createActionButtons());
+        mainBox.append(this.createStatusSection());
         this.setupDragAndDrop();
-        return this.mainBox;
+        return mainBox;
       }
+      // --------------------------------------------------
+      // HEADER
+      // --------------------------------------------------
       createHeaderSection() {
         const box = new Gtk3.Box({
           orientation: Gtk3.Orientation.HORIZONTAL,
-          spacing: 12,
-          halign: Gtk3.Align.CENTER
+          spacing: 14,
+          valign: Gtk3.Align.CENTER
         });
         const icon = new Gtk3.Image({
           icon_name: "document-send-symbolic",
-          pixel_size: 48
+          pixel_size: 38
         });
         icon.add_css_class("accent");
         const titleBox = new Gtk3.Box({
           orientation: Gtk3.Orientation.VERTICAL,
-          spacing: 4
+          spacing: 4,
+          hexpand: true
         });
         const title = new Gtk3.Label({
           label: "Send Files",
@@ -1641,7 +1641,7 @@ var init_send_page = __esm({
         });
         title.add_css_class("title-1");
         const subtitle = new Gtk3.Label({
-          label: "Share files with your connected device",
+          label: "Share your files quickly and easily.",
           halign: Gtk3.Align.START
         });
         subtitle.add_css_class("dim-label");
@@ -1651,119 +1651,156 @@ var init_send_page = __esm({
         box.append(titleBox);
         return box;
       }
+      // --------------------------------------------------
+      // DEVICE STATUS
+      // --------------------------------------------------
       createDeviceStatus() {
         const device = this.pairManager.getDevice();
+        const frame = new Gtk3.Frame();
         const box = new Gtk3.Box({
           orientation: Gtk3.Orientation.HORIZONTAL,
-          spacing: 8,
-          margin_bottom: 12
+          spacing: 12,
+          margin_top: 12,
+          margin_bottom: 12,
+          margin_start: 14,
+          margin_end: 14
         });
-        box.add_css_class("card");
-        const statusIcon = new Gtk3.Image({
+        this.deviceStatusIcon = new Gtk3.Image({
           icon_name: device ? "network-wireless-symbolic" : "network-wireless-disabled-symbolic",
-          pixel_size: 16
+          pixel_size: 22
         });
-        const statusLabel = new Gtk3.Label({
-          label: device ? `Connected to ${device.ip}${device.name ? ` (${device.name})` : ""}` : "No device connected",
+        const infoBox = new Gtk3.Box({
+          orientation: Gtk3.Orientation.VERTICAL,
+          spacing: 3,
+          hexpand: true
+        });
+        const title = new Gtk3.Label({
+          label: device ? "Connected Device" : "No Device Connected",
           halign: Gtk3.Align.START
         });
-        statusLabel.add_css_class("dim-label");
-        const statusBox = new Gtk3.Box({
-          orientation: Gtk3.Orientation.HORIZONTAL,
-          spacing: 6
+        title.add_css_class("heading");
+        this.deviceStatusLabel = new Gtk3.Label({
+          label: device ? `${device.name || "Android Device"} \xB7 ${device.ip}` : "Waiting for a device connection...",
+          halign: Gtk3.Align.START
         });
-        statusBox.append(statusIcon);
-        statusBox.append(statusLabel);
-        if (device) {
-          const infoLabel = new Gtk3.Label({
-            label: "\u25CF Online",
-            halign: Gtk3.Align.END,
-            hexpand: true
-          });
-          infoLabel.add_css_class("accent");
-          box.append(statusBox);
-          box.append(infoLabel);
-        } else {
-          box.append(statusBox);
-        }
-        return box;
+        this.deviceStatusLabel.add_css_class("dim-label");
+        this.deviceStatusLabel.add_css_class("caption");
+        infoBox.append(title);
+        infoBox.append(this.deviceStatusLabel);
+        const statusBadge = new Gtk3.Label({
+          label: device ? "Online" : "Offline"
+        });
+        statusBadge.add_css_class(device ? "success" : "dim-label");
+        statusBadge.add_css_class("caption");
+        box.append(this.deviceStatusIcon);
+        box.append(infoBox);
+        box.append(statusBadge);
+        frame.set_child(box);
+        frame.add_css_class("card");
+        return frame;
       }
+      // --------------------------------------------------
+      // DROP AREA
+      // --------------------------------------------------
       createDropArea() {
-        const dropContent = new Gtk3.Box({
+        const content = new Gtk3.Box({
           orientation: Gtk3.Orientation.VERTICAL,
-          spacing: 8,
-          valign: Gtk3.Align.CENTER,
+          spacing: 12,
           halign: Gtk3.Align.CENTER,
-          margin_top: 32,
-          margin_bottom: 32
+          valign: Gtk3.Align.CENTER,
+          margin_top: 30,
+          margin_bottom: 30,
+          margin_start: 20,
+          margin_end: 20
         });
         const icon = new Gtk3.Image({
           icon_name: "folder-drag-accept-symbolic",
-          pixel_size: 48
+          pixel_size: 52
         });
         icon.add_css_class("dim-label");
-        const label = new Gtk3.Label({
-          label: "Drop files here or click 'Choose Files'"
+        const title = new Gtk3.Label({
+          label: "Drop your files here"
         });
-        label.add_css_class("dim-label");
-        const hintLabel = new Gtk3.Label({
-          label: "Supported: any file type"
+        title.add_css_class("title-3");
+        const subtitle = new Gtk3.Label({
+          label: "Drag and drop files to add them to your transfer list"
         });
-        hintLabel.add_css_class("dim-label");
-        hintLabel.add_css_class("caption");
-        dropContent.append(icon);
-        dropContent.append(label);
-        dropContent.append(hintLabel);
+        subtitle.add_css_class("dim-label");
+        subtitle.add_css_class("caption");
+        const chooseButton = new Gtk3.Button({
+          label: "Browse Files",
+          icon_name: "folder-open-symbolic",
+          halign: Gtk3.Align.CENTER
+        });
+        chooseButton.add_css_class("pill");
+        chooseButton.add_css_class("suggested-action");
+        chooseButton.connect("clicked", () => {
+          this.chooseFiles();
+        });
+        content.append(icon);
+        content.append(title);
+        content.append(subtitle);
+        content.append(chooseButton);
         const frame = new Gtk3.Frame({
-          child: dropContent
+          child: content
         });
         frame.add_css_class("drop-area");
         return frame;
       }
+      // --------------------------------------------------
+      // FILE LIST
+      // --------------------------------------------------
       createFileList() {
-        const box = new Gtk3.Box({
+        const container = new Gtk3.Box({
           orientation: Gtk3.Orientation.VERTICAL,
-          spacing: 8,
-          margin_top: 8
+          spacing: 12
         });
-        const headerBox = new Gtk3.Box({
+        const header = new Gtk3.Box({
           orientation: Gtk3.Orientation.HORIZONTAL,
           spacing: 8
         });
-        this.fileCountLabel = new Gtk3.Label({
-          label: "No files selected",
+        const title = new Gtk3.Label({
+          label: "Selected Files",
           halign: Gtk3.Align.START,
           hexpand: true
         });
+        title.add_css_class("title-3");
+        this.fileCountLabel = new Gtk3.Label({
+          label: "0 files"
+        });
         this.fileCountLabel.add_css_class("dim-label");
+        this.fileCountLabel.add_css_class("caption");
         this.totalSizeLabel = new Gtk3.Label({
-          label: "0 bytes",
-          halign: Gtk3.Align.END
+          label: "0 bytes"
         });
         this.totalSizeLabel.add_css_class("dim-label");
-        headerBox.append(this.fileCountLabel);
-        headerBox.append(this.totalSizeLabel);
-        box.append(headerBox);
+        this.totalSizeLabel.add_css_class("caption");
+        header.append(title);
+        header.append(this.fileCountLabel);
+        header.append(this.totalSizeLabel);
+        container.append(header);
         this.listBox = new Gtk3.ListBox({
-          selection_mode: Gtk3.SelectionMode.SINGLE
+          selection_mode: Gtk3.SelectionMode.NONE
         });
         this.listBox.add_css_class("boxed-list");
-        const emptyRow = new Gtk3.ListBoxRow();
-        const emptyLabel = new Gtk3.Label({
-          label: "No files selected",
-          margin_top: 16,
-          margin_bottom: 16
+        this.listBox.set_placeholder(
+          new Gtk3.Label({
+            label: "No files selected yet",
+            margin_top: 20,
+            margin_bottom: 20
+          })
+        );
+        const scrolled = new Gtk3.ScrolledWindow({
+          min_content_height: 80,
+          max_content_height: 260,
+          hscrollbar_policy: Gtk3.PolicyType.NEVER,
+          vscrollbar_policy: Gtk3.PolicyType.AUTOMATIC,
+          child: this.listBox
         });
-        emptyLabel.add_css_class("dim-label");
-        emptyRow.set_child(emptyLabel);
-        this.listBox.append(emptyRow);
-        this.listBox.connect("row-activated", (_listbox, row) => {
-          this.removeFile(row);
-        });
-        box.append(this.listBox);
-        const clearBox = new Gtk3.Box({
-          halign: Gtk3.Align.END,
-          margin_top: 8
+        container.append(scrolled);
+        const footer = new Gtk3.Box({
+          orientation: Gtk3.Orientation.HORIZONTAL,
+          halign: Gtk3.Align.END
         });
         this.clearButton = new Gtk3.Button({
           label: "Clear All",
@@ -1771,48 +1808,45 @@ var init_send_page = __esm({
           sensitive: false
         });
         this.clearButton.add_css_class("flat");
-        this.clearButton.add_css_class("pill");
         this.clearButton.connect("clicked", () => {
           this.clearFiles();
         });
-        clearBox.append(this.clearButton);
-        box.append(clearBox);
-        return box;
+        footer.append(this.clearButton);
+        container.append(footer);
+        return container;
       }
+      // --------------------------------------------------
+      // ACTION BUTTONS
+      // --------------------------------------------------
       createActionButtons() {
         const box = new Gtk3.Box({
           orientation: Gtk3.Orientation.HORIZONTAL,
           spacing: 12,
-          halign: Gtk3.Align.CENTER,
-          margin_top: 16
-        });
-        const chooseButton = new Gtk3.Button({
-          label: "Choose Files",
-          icon_name: "document-open-symbolic"
-        });
-        chooseButton.add_css_class("pill");
-        chooseButton.connect("clicked", () => {
-          this.chooseFiles();
+          halign: Gtk3.Align.END,
+          margin_top: 4
         });
         this.sendButton = new Gtk3.Button({
           label: "Send Files",
           icon_name: "document-send-symbolic",
-          sensitive: false
+          sensitive: false,
+          hexpand: true
         });
         this.sendButton.add_css_class("suggested-action");
         this.sendButton.add_css_class("pill");
         this.sendButton.connect("clicked", () => {
           this.sendFiles();
         });
-        box.append(chooseButton);
         box.append(this.sendButton);
         return box;
       }
+      // --------------------------------------------------
+      // TRANSFER STATUS
+      // --------------------------------------------------
       createStatusSection() {
         const box = new Gtk3.Box({
           orientation: Gtk3.Orientation.VERTICAL,
-          spacing: 8,
-          margin_top: 12
+          spacing: 10,
+          margin_top: 8
         });
         this.progressBar = new Gtk3.ProgressBar({
           fraction: 0,
@@ -1822,6 +1856,7 @@ var init_send_page = __esm({
         this.statusLabel = new Gtk3.Label({
           label: "",
           halign: Gtk3.Align.CENTER,
+          wrap: true,
           visible: false
         });
         this.statusLabel.add_css_class("dim-label");
@@ -1829,29 +1864,22 @@ var init_send_page = __esm({
         box.append(this.statusLabel);
         return box;
       }
-      setupDragAndDrop() {
-        if (!this.dropArea) return;
-        const dropTarget = Gtk3.DropTarget.new(Gdk.FileList.$gtype, Gdk.DragAction.COPY);
-        dropTarget.connect("drop", (_target, value, _x, _y) => {
-          if (value) {
-            const files = value.get_files();
-            this.addFiles(files);
-            return true;
-          }
-          return false;
-        });
-        this.dropArea.add_controller(dropTarget);
-      }
+      // --------------------------------------------------
+      // FILE SELECTION
+      // --------------------------------------------------
       chooseFiles() {
-        const dialog = new Gtk3.FileDialog({
-          title: "Choose Files to Send",
-          modal: true,
-          accept_label: "Select"
-        });
-        dialog.open_multiple(null, null, (_dialog, result) => {
-          try {
-            const files = dialog.open_multiple_finish(result);
-            if (files && files.get_n_items() > 0) {
+        const dialog = Gtk3.FileChooserNative.new(
+          "Choose Files to Send",
+          null,
+          Gtk3.FileChooserAction.OPEN,
+          "_Open",
+          "_Cancel"
+        );
+        dialog.set_select_multiple(true);
+        dialog.connect("response", (_dialog, response) => {
+          if (response === Gtk3.ResponseType.ACCEPT) {
+            try {
+              const files = dialog.get_files();
               const fileArray = [];
               for (let i = 0; i < files.get_n_items(); i++) {
                 const file = files.get_item(i);
@@ -1860,27 +1888,49 @@ var init_send_page = __esm({
                 }
               }
               this.addFiles(fileArray);
+            } catch (error) {
+              console.error("Error selecting files:", error);
+              this.showStatus(
+                `Selection error: ${String(error)}`,
+                true
+              );
             }
-          } catch (error) {
-            console.error("Error selecting files:", error);
-            this.showStatus("Error selecting files", true);
           }
+          dialog.destroy();
         });
+        dialog.show();
       }
+      // --------------------------------------------------
+      // DRAG AND DROP
+      // --------------------------------------------------
+      setupDragAndDrop() {
+        if (!this.dropArea) return;
+        const dropTarget = Gtk3.DropTarget.new(
+          Gdk.FileList.$gtype,
+          Gdk.DragAction.COPY
+        );
+        dropTarget.connect(
+          "drop",
+          (_target, value, _x, _y) => {
+            if (value) {
+              const files = value.get_files();
+              this.addFiles(files);
+              return true;
+            }
+            return false;
+          }
+        );
+        this.dropArea.add_controller(dropTarget);
+      }
+      // --------------------------------------------------
+      // ADD FILES
+      // --------------------------------------------------
       addFiles(files) {
-        if (!this.pairManager.getDevice()) {
-          this.showStatus("No device connected. Please wait for discovery.", true);
-          return;
-        }
         let addedCount = 0;
         for (const file of files) {
-          const exists = this.selectedFiles.some((f) => {
-            try {
-              return f.get_path() === file.get_path();
-            } catch {
-              return false;
-            }
-          });
+          const exists = this.selectedFiles.some(
+            (f) => f.get_uri() === file.get_uri()
+          );
           if (!exists) {
             this.selectedFiles.push(file);
             addedCount++;
@@ -1893,21 +1943,30 @@ var init_send_page = __esm({
           this.showStatus("Files already in list", false);
         }
       }
-      removeFile(row) {
-        const indexData = row.get_data("index");
-        if (indexData !== null && typeof indexData === "number") {
-          if (indexData < this.selectedFiles.length) {
-            this.selectedFiles.splice(indexData, 1);
-            this.updateFileList();
-            this.showStatus("File removed", false);
-          }
+      // --------------------------------------------------
+      // REMOVE FILE
+      // --------------------------------------------------
+      removeFile(file) {
+        const index = this.selectedFiles.findIndex(
+          (f) => f.get_uri() === file.get_uri()
+        );
+        if (index !== -1) {
+          this.selectedFiles.splice(index, 1);
+          this.updateFileList();
+          this.showStatus("File removed", false);
         }
       }
+      // --------------------------------------------------
+      // CLEAR FILES
+      // --------------------------------------------------
       clearFiles() {
         this.selectedFiles = [];
         this.updateFileList();
-        this.showStatus("Cleared all files", false);
+        this.showStatus("All files cleared", false);
       }
+      // --------------------------------------------------
+      // UPDATE FILE LIST
+      // --------------------------------------------------
       updateFileList() {
         if (!this.listBox) return;
         let child = this.listBox.get_first_child();
@@ -1916,97 +1975,103 @@ var init_send_page = __esm({
           child = this.listBox.get_first_child();
         }
         if (this.selectedFiles.length === 0) {
-          const emptyRow = new Gtk3.ListBoxRow();
-          const emptyLabel = new Gtk3.Label({
-            label: "No files selected",
-            margin_top: 16,
-            margin_bottom: 16
-          });
-          emptyLabel.add_css_class("dim-label");
-          emptyRow.set_child(emptyLabel);
-          this.listBox.append(emptyRow);
-          if (this.sendButton) {
-            this.sendButton.set_sensitive(false);
-          }
           this.updateFileInfo();
           return;
         }
-        if (this.sendButton) {
-          this.sendButton.set_sensitive(true);
-        }
-        this.selectedFiles.forEach((file, index) => {
-          const row = new Gtk3.ListBoxRow();
-          row.add_css_class("file-row");
-          row.set_data("index", index);
+        for (const file of this.selectedFiles) {
+          const row = new Gtk3.ListBoxRow({
+            activatable: false,
+            selectable: false
+          });
           const box = new Gtk3.Box({
             orientation: Gtk3.Orientation.HORIZONTAL,
             spacing: 12,
+            margin_top: 10,
+            margin_bottom: 10,
             margin_start: 12,
-            margin_end: 12,
-            margin_top: 8,
-            margin_bottom: 8
+            margin_end: 12
           });
           const icon = new Gtk3.Image({
             icon_name: this.getFileIcon(file),
-            pixel_size: 24
+            pixel_size: 28
           });
           const infoBox = new Gtk3.Box({
             orientation: Gtk3.Orientation.VERTICAL,
-            spacing: 2,
-            hexpand: true
+            spacing: 4,
+            hexpand: true,
+            valign: Gtk3.Align.CENTER
           });
           const nameLabel = new Gtk3.Label({
-            label: file.get_basename() || "Unknown",
-            xalign: 0
+            label: file.get_basename() || "Unknown file",
+            halign: Gtk3.Align.START,
+            ellipsize: 3
           });
-          nameLabel.add_css_class("file-name");
+          nameLabel.add_css_class("heading");
           const sizeLabel = new Gtk3.Label({
             label: this.getFileSize(file),
-            xalign: 0
+            halign: Gtk3.Align.START
           });
           sizeLabel.add_css_class("dim-label");
           sizeLabel.add_css_class("caption");
           infoBox.append(nameLabel);
           infoBox.append(sizeLabel);
-          const removeBtn = new Gtk3.Button({
+          const removeButton = new Gtk3.Button({
             icon_name: "window-close-symbolic",
-            tooltip_text: "Remove from list"
+            tooltip_text: "Remove file",
+            valign: Gtk3.Align.CENTER
           });
-          removeBtn.add_css_class("flat");
-          removeBtn.add_css_class("circular");
-          removeBtn.connect("clicked", () => {
-            this.removeFile(row);
+          removeButton.add_css_class("flat");
+          removeButton.add_css_class("circular");
+          removeButton.connect("clicked", () => {
+            this.removeFile(file);
           });
           box.append(icon);
           box.append(infoBox);
-          box.append(removeBtn);
+          box.append(removeButton);
           row.set_child(box);
           this.listBox.append(row);
-        });
+        }
         this.updateFileInfo();
       }
+      // --------------------------------------------------
+      // UPDATE FILE INFORMATION
+      // --------------------------------------------------
       updateFileInfo() {
         const count = this.selectedFiles.length;
         let totalSize = 0;
-        this.selectedFiles.forEach((file) => {
+        for (const file of this.selectedFiles) {
           try {
-            const info = file.query_info("standard::size", Gio4.FileQueryInfoFlags.NONE, null);
-            if (info) {
-              totalSize += info.get_size();
-            }
-          } catch (e) {
+            const info = file.query_info(
+              "standard::size",
+              Gio4.FileQueryInfoFlags.NONE,
+              null
+            );
+            totalSize += info.get_size();
+          } catch {
           }
-        });
+        }
         if (this.fileCountLabel) {
-          this.fileCountLabel.set_label(count === 0 ? "No files selected" : `${count} file(s) selected`);
+          this.fileCountLabel.set_label(
+            count === 1 ? "1 file" : `${count} files`
+          );
         }
         if (this.totalSizeLabel) {
-          this.totalSizeLabel.set_label(count === 0 ? "0 bytes" : this.formatSize(totalSize));
+          this.totalSizeLabel.set_label(
+            this.formatSize(totalSize)
+          );
         }
         if (this.clearButton) {
           this.clearButton.set_sensitive(count > 0);
         }
+        if (this.sendButton) {
+          this.sendButton.set_sensitive(
+            count > 0 && this.pairManager.getDevice() !== null
+          );
+        }
       }
+      // --------------------------------------------------
+      // SEND FILES
+      // --------------------------------------------------
       async sendFiles() {
         if (this.selectedFiles.length === 0) {
           this.showStatus("No files selected", true);
@@ -2018,7 +2083,6 @@ var init_send_page = __esm({
           return;
         }
         if (!this.tcpClient) {
-          console.log("send client");
           this.tcpClient = new TcpClient(device);
         }
         this.tcpClient.setDevice(device);
@@ -2044,26 +2108,35 @@ var init_send_page = __esm({
             this.progressBar.set_fraction(1);
             this.progressBar.set_text("Complete");
           }
-          this.showStatus("Files sent successfully!", false);
+          this.showStatus(
+            "Files sent successfully!",
+            false
+          );
           this.selectedFiles = [];
           this.updateFileList();
         } catch (error) {
           console.error("Error sending files:", error);
           const message = error instanceof Error ? error.message : String(error);
-          this.showStatus(`Transfer failed: ${message}`, true);
+          this.showStatus(
+            `Transfer failed: ${message}`,
+            true
+          );
         } finally {
           if (this.sendButton) {
-            this.sendButton.set_sensitive(this.selectedFiles.length > 0);
             this.sendButton.set_label("Send Files");
+            this.sendButton.set_sensitive(
+              this.selectedFiles.length > 0 && this.pairManager.getDevice() !== null
+            );
           }
-          if (this.progressBar) {
-            if (this.selectedFiles.length === 0) {
-              this.progressBar.set_visible(false);
-              this.progressBar.set_fraction(0);
-            }
+          if (this.progressBar && this.selectedFiles.length === 0) {
+            this.progressBar.set_visible(false);
+            this.progressBar.set_fraction(0);
           }
         }
       }
+      // --------------------------------------------------
+      // FILE ICON
+      // --------------------------------------------------
       getFileIcon(file) {
         try {
           const info = file.query_info(
@@ -2071,58 +2144,82 @@ var init_send_page = __esm({
             Gio4.FileQueryInfoFlags.NONE,
             null
           );
-          if (info) {
-            const mimeType = info.get_content_type();
-            if (mimeType) {
-              if (mimeType.startsWith("image/")) return "image-x-generic-symbolic";
-              if (mimeType.startsWith("video/")) return "video-x-generic-symbolic";
-              if (mimeType.startsWith("audio/")) return "audio-x-generic-symbolic";
-              if (mimeType.startsWith("text/")) return "text-x-generic-symbolic";
-              if (mimeType.includes("pdf")) return "application-pdf-symbolic";
-              if (mimeType.includes("zip") || mimeType.includes("compress")) return "package-x-generic-symbolic";
-              if (mimeType.includes("executable") || mimeType.includes("shellscript")) return "application-x-executable-symbolic";
+          const mimeType = info.get_content_type();
+          if (mimeType) {
+            if (mimeType.startsWith("image/")) {
+              return "image-x-generic-symbolic";
+            }
+            if (mimeType.startsWith("video/")) {
+              return "video-x-generic-symbolic";
+            }
+            if (mimeType.startsWith("audio/")) {
+              return "audio-x-generic-symbolic";
+            }
+            if (mimeType.startsWith("text/")) {
+              return "text-x-generic-symbolic";
+            }
+            if (mimeType.includes("pdf")) {
+              return "application-pdf-symbolic";
+            }
+            if (mimeType.includes("zip") || mimeType.includes("compress")) {
+              return "package-x-generic-symbolic";
+            }
+            if (mimeType.includes("executable")) {
+              return "application-x-executable-symbolic";
             }
           }
-        } catch (e) {
+        } catch {
         }
         return "document-symbolic";
       }
+      // --------------------------------------------------
+      // FILE SIZE
+      // --------------------------------------------------
       getFileSize(file) {
         try {
-          const info = file.query_info("standard::size", Gio4.FileQueryInfoFlags.NONE, null);
-          if (info) {
-            const size = info.get_size();
-            return this.formatSize(size);
-          }
-          return "Unknown size";
-        } catch (e) {
+          const info = file.query_info(
+            "standard::size",
+            Gio4.FileQueryInfoFlags.NONE,
+            null
+          );
+          return this.formatSize(info.get_size());
+        } catch {
           return "Unknown size";
         }
       }
       formatSize(size) {
         if (size === 0) return "0 bytes";
         const units = ["bytes", "KB", "MB", "GB", "TB"];
-        const k = 1024;
-        const i = Math.floor(Math.log(size) / Math.log(k));
-        const formattedSize = (size / Math.pow(k, i)).toFixed(1);
-        return `${formattedSize} ${units[i]}`;
+        const index = Math.min(
+          Math.floor(Math.log(size) / Math.log(1024)),
+          units.length - 1
+        );
+        return `${(size / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
       }
+      // --------------------------------------------------
+      // STATUS
+      // --------------------------------------------------
       showStatus(message, isError = false) {
-        if (this.statusLabel) {
-          this.statusLabel.set_label(message);
-          this.statusLabel.set_visible(!!message);
-          this.statusLabel.remove_css_class("error");
-          if (isError) {
-            this.statusLabel.add_css_class("error");
-          }
-          this.statusLabel.add_css_class("dim-label");
+        if (!this.statusLabel) return;
+        this.statusLabel.set_label(message);
+        this.statusLabel.set_visible(!!message);
+        this.statusLabel.remove_css_class("error");
+        if (isError) {
+          this.statusLabel.add_css_class("error");
         }
       }
+      // --------------------------------------------------
+      // TRANSFER PROGRESS
+      // --------------------------------------------------
       updateTransferProgress(progress) {
         if (this.progressBar) {
           this.progressBar.set_visible(true);
-          this.progressBar.set_fraction(progress.percent / 100);
-          this.progressBar.set_text(`${progress.percent.toFixed(1)}%`);
+          this.progressBar.set_fraction(
+            progress.percent / 100
+          );
+          this.progressBar.set_text(
+            `${progress.percent.toFixed(1)}%`
+          );
         }
         const sent = this.formatSize(progress.totalSent);
         const total = this.formatSize(progress.totalSize);
@@ -2132,7 +2229,9 @@ var init_send_page = __esm({
           false
         );
       }
-      // Cleanup method
+      // --------------------------------------------------
+      // CLEANUP
+      // --------------------------------------------------
       cleanup() {
         if (this.tcpClient) {
           this.tcpClient.stopFileServer();
@@ -4097,11 +4196,24 @@ var init_camera_page = __esm({
   }
 });
 
-// src/Core/auth-service.ts
+// src/Services/AppConfig.ts
+var AppConfig;
+var init_AppConfig = __esm({
+  "src/Services/AppConfig.ts"() {
+    "use strict";
+    AppConfig = class {
+      static AppKey = "0FfdIv9D8R7lHRdHWP2QOFs3a4OFzuLsCbpjx8npAYU=";
+      static AppName = "SendMe";
+    };
+  }
+});
+
+// src/apis/auth-service.ts
 var AuthService;
 var init_auth_service = __esm({
-  "src/Core/auth-service.ts"() {
+  "src/apis/auth-service.ts"() {
     "use strict";
+    init_AppConfig();
     AuthService = class {
       constructor(api, settings) {
         this.api = api;
@@ -4110,24 +4222,32 @@ var init_auth_service = __esm({
       api;
       settings;
       async login(username, password, remember = true) {
-        const response = await this.api.post("loginUser", {
-          "email": username,
-          "password": password
-        });
-        const data = response.data;
-        console.log(response);
-        const xsrfToken = data.xsrfToken ?? data.xsrfToken ?? "";
-        const sessionToken = data.sessionToken ?? data.sessionToken ?? "";
-        this.settings.username = data.username ?? username;
-        this.settings.rememberLogin = remember;
-        this.settings.loginUser = true;
-        return true;
+        try {
+          const response = await this.api.post("loginUserapp", {
+            email: username,
+            password,
+            appKey: AppConfig.AppKey,
+            appName: AppConfig.AppName
+          });
+          const data = response.data;
+          if (!data?.access_token) {
+            return false;
+          }
+          this.settings.accessToken = data.access_token;
+          this.settings.username = data.user.username ?? username;
+          this.settings.rememberLogin = remember;
+          this.settings.loginUser = true;
+          return true;
+        } catch (error) {
+          console.error("Login failed:", error);
+          return false;
+        }
       }
       logout() {
         this.settings.clearSession();
       }
       isLoggedIn() {
-        return true;
+        return this.settings.loginUser;
       }
     };
   }
@@ -4404,7 +4524,10 @@ var init_ApiClientBase = __esm({
       onUnauthorized;
       constructor(baseURL, options = {}) {
         this.baseURL = baseURL.replace(/\/+$/, "");
-        this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(/\/+$/, "");
+        this.confirmPasswordBaseURL = options.confirmPasswordBaseURL?.replace(
+          /\/+$/,
+          ""
+        );
         this.enableCache = options.enableCache !== false;
         this.cacheTTL = options.cacheTTL ?? 5 * 60 * 1e3;
         this.timeoutMs = options.timeoutMs ?? 3e4;
@@ -4418,7 +4541,7 @@ var init_ApiClientBase = __esm({
         this.cookieJar = new Soup.CookieJar();
         this.cookieJar.set_accept_policy(Soup.CookieJarAcceptPolicy.ALWAYS);
         this.session.add_feature(this.cookieJar);
-        this.session.set_property("user-agent", "MyApp/1.0");
+        this.session.set_property("user-agent", "SendMe/1.0");
       }
       detectResponseType(message) {
         try {
@@ -4437,71 +4560,32 @@ var init_ApiClientBase = __esm({
         }
       }
       async fetchCsrfToken() {
-        return new Promise((resolve, reject) => {
-          const baseUrl = this.baseURL.replace(/\/api$/, "");
-          const url = `${baseUrl}/sanctum/csrf-cookie`;
-          console.log(`\u{1F510} Fetching CSRF from: ${url}`);
-          const message = Soup.Message.new("GET", url);
-          if (!message) {
-            reject(new Error("Failed to create CSRF request"));
-            return;
-          }
-          message.request_headers.append("Accept", "application/json");
-          message.request_headers.append("X-Requested-With", "XMLHttpRequest");
-          message.request_headers.append("User-Agent", "MyApp/1.0");
-          this.session.send_and_read_async(
-            message,
-            GLib7.PRIORITY_DEFAULT,
-            null,
-            (_session, result) => {
-              try {
-                const bytes = this.session.send_and_read_finish(result);
-                const status = message.get_status();
-                console.log(`\u{1F4E1} CSRF response status: ${status}`);
-                if (status === 204 || status >= 200 && status < 300) {
-                  let token = null;
-                  message.response_headers.foreach((name, value) => {
-                    if (name.toLowerCase() === "set-cookie") {
-                      console.log(`\u{1F4E1} Set-Cookie: ${value}`);
-                      const match = value.match(/XSRF-TOKEN=([^;]+)/);
-                      if (match) {
-                        try {
-                          token = decodeURIComponent(match[1]);
-                          console.log(`\u2705 XSRF token extracted: ${token.substring(0, 20)}...`);
-                        } catch {
-                          token = match[1];
-                          console.log(`\u2705 XSRF token extracted (raw): ${token.substring(0, 20)}...`);
-                        }
-                      }
-                    }
-                  });
-                  if (token) {
-                    this.xsrfToken = token;
-                    this.sessionInitialized = true;
-                    resolve();
-                    return;
-                  }
-                  GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, 300, () => {
-                    const cookieToken = this.getXsrfTokenFromCookieJar();
-                    if (cookieToken) {
-                      this.xsrfToken = cookieToken;
-                      this.sessionInitialized = true;
-                      console.log(`\u2705 XSRF token from cookie jar: ${cookieToken.substring(0, 20)}...`);
-                    } else {
-                      console.warn("\u26A0\uFE0F No XSRF token found");
-                    }
-                    resolve();
-                    return GLib7.SOURCE_REMOVE;
-                  });
-                } else {
-                  reject(new Error(`Failed to fetch CSRF: ${status}`));
-                }
-              } catch (error) {
-                reject(error);
-              }
-            }
-          );
-        });
+        const baseUrl = this.baseURL.replace(/\/api$/, "");
+        const url = `${baseUrl}/sanctum/csrf-cookie`;
+        console.log(`Fetching CSRF: ${url}`);
+        const message = Soup.Message.new("GET", url);
+        if (!message) {
+          throw new Error("Failed to create CSRF request");
+        }
+        message.request_headers.append("Accept", "application/json");
+        await this.sendAsync(message, this.timeoutMs);
+        const status = message.get_status();
+        console.log("CSRF status:", status);
+        if (status < 200 || status >= 300) {
+          throw new Error(`CSRF request failed: ${status}`);
+        }
+        const cookies = this.cookieJar.all_cookies();
+        console.log(
+          "Cookies received:",
+          cookies.map((c) => c.name)
+        );
+        const xsrf = cookies.find((c) => c.name === "XSRF-TOKEN");
+        if (!xsrf) {
+          throw new Error("XSRF-TOKEN cookie not received");
+        }
+        this.xsrfToken = decodeURIComponent(xsrf.value);
+        this.sessionInitialized = true;
+        console.log("CSRF token successfully initialized");
       }
       getXsrfTokenFromCookieJar() {
         try {
@@ -4673,13 +4757,32 @@ var init_ApiClientBase = __esm({
             );
           }
         }
-        const bytes = await this.sendAsync(message, options.timeoutMs ?? this.timeoutMs);
+        const bytes = await this.sendAsync(
+          message,
+          options.timeoutMs ?? this.timeoutMs
+        );
         const responseType = options.responseType ?? this.detectResponseType(message);
         const data = this.parseResponseBody(bytes, responseType);
         const status = message.get_status();
         const statusText = message.get_reason_phrase() ?? "";
         const responseHeaders = this.readResponseHeaders(message);
-        console.log(`\u{1F4E1} Response status: ${status}, type: ${responseType} , data : ${data}`);
+        console.log(
+          `\u{1F4E1} Response status: ${status}, type: ${responseType} , data : ${data}`
+        );
+        const rawResponse = new TextDecoder().decode(bytes.toArray());
+        console.log("========== API DEBUG ==========");
+        console.log("URL:", url);
+        console.log("STATUS:", message.get_status());
+        console.log("RESPONSE:", rawResponse);
+        console.log(
+          "COOKIES:",
+          this.cookieJar.all_cookies().map((c) => ({
+            name: c.name,
+            domain: c.domain,
+            path: c.path
+          }))
+        );
+        console.log("===============================");
         if (status < 200 || status >= 300) {
           throw new HttpError(status, statusText, data);
         }
@@ -4688,6 +4791,16 @@ var init_ApiClientBase = __esm({
           data,
           headers: responseHeaders
         };
+      }
+      debugRequestCookies(url) {
+        try {
+          const uri = GLib7.Uri.parse(url, GLib7.UriFlags.NONE);
+          const cookies = this.cookieJar.get_cookies(uri, true) ?? "";
+          const names = cookies.split(";").map((cookie) => cookie.trim().split("=")[0]).filter(Boolean);
+          console.log("\u{1F36A} Cookies sent for request:", names);
+        } catch (error) {
+          console.warn("Cookie debug failed:", error);
+        }
       }
       buildHeaders(extraHeaders, body) {
         const headers = {
@@ -4724,7 +4837,9 @@ var init_ApiClientBase = __esm({
             console.log(`\u{1F36A} ${cookie.name} = ${cookie.value.substring(0, 50)}...`);
             console.log(`   Domain: ${cookie.domain}, Path: ${cookie.path}`);
           }
-          console.log(`\u{1F4CC} Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`);
+          console.log(
+            `\u{1F4CC} Stored XSRF: ${this.xsrfToken ? this.xsrfToken.substring(0, 20) + "..." : "NOT SET"}`
+          );
           console.log(`\u{1F4CC} Session initialized: ${this.sessionInitialized}`);
           console.log("=========================");
         } catch (error) {
@@ -4755,7 +4870,9 @@ var init_ApiClientBase = __esm({
             throw new Error("Failed to create login request");
           }
           const token = this.getXsrfToken();
-          console.log(`\u{1F4E1} Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`);
+          console.log(
+            `\u{1F4E1} Using XSRF token: ${token ? token.substring(0, 20) + "..." : "NO TOKEN"}`
+          );
           message.request_headers.append("Accept", "application/json");
           message.request_headers.append("Content-Type", "application/json");
           message.request_headers.append("X-Requested-With", "XMLHttpRequest");
@@ -4764,13 +4881,18 @@ var init_ApiClientBase = __esm({
           }
           const jsonBody = JSON.stringify(body);
           const bytes = new TextEncoder().encode(jsonBody);
-          message.set_request_body_from_bytes("application/json", new GLib7.Bytes(bytes));
+          message.set_request_body_from_bytes(
+            "application/json",
+            new GLib7.Bytes(bytes)
+          );
           const responseBytes = await this.sendAsync(message, this.timeoutMs);
           const status = message.get_status();
           const statusText = message.get_reason_phrase() ?? "";
           const responseText = new TextDecoder().decode(responseBytes.toArray());
           console.log(`\u{1F4E1} Login response status: ${status} ${statusText}`);
-          console.log(`\u{1F4E1} Login response body: ${responseText.substring(0, 200)}...`);
+          console.log(
+            `\u{1F4E1} Login response body: ${responseText.substring(0, 200)}...`
+          );
           if (status === 200) {
             try {
               const user = JSON.parse(responseText);
@@ -4805,10 +4927,14 @@ var init_ApiClientBase = __esm({
               if (item === void 0 || item === null) {
                 continue;
               }
-              parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+              parts.push(
+                `${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`
+              );
             }
           } else {
-            parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+            parts.push(
+              `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`
+            );
           }
         }
         if (parts.length > 0) {
@@ -4817,7 +4943,11 @@ var init_ApiClientBase = __esm({
         return url;
       }
       mergeQuery(params, filters) {
-        return { ...params, ...filters };
+        const query = { ...params };
+        for (const [key, value] of Object.entries(filters)) {
+          query[`filters[${key}]`] = value;
+        }
+        return query;
       }
       readResponseHeaders(message) {
         const headers = {};
@@ -4849,12 +4979,16 @@ var init_ApiClientBase = __esm({
         return await new Promise((resolve, reject) => {
           const cancellable = new Gio9.Cancellable();
           let finished = false;
-          const timeoutId = GLib7.timeout_add(GLib7.PRIORITY_DEFAULT, timeoutMs, () => {
-            if (!finished) {
-              cancellable.cancel();
+          const timeoutId = GLib7.timeout_add(
+            GLib7.PRIORITY_DEFAULT,
+            timeoutMs,
+            () => {
+              if (!finished) {
+                cancellable.cancel();
+              }
+              return GLib7.SOURCE_REMOVE;
             }
-            return GLib7.SOURCE_REMOVE;
-          });
+          );
           this.session.send_and_read_async(
             message,
             GLib7.PRIORITY_DEFAULT,
@@ -5312,6 +5446,7 @@ var SetupWizard;
 var init_setupWizard = __esm({
   "src/Pages/setupWizard.ts"() {
     "use strict";
+    init_paths();
     SetupWizard = class {
       window;
       stack;
@@ -5347,7 +5482,7 @@ var init_setupWizard = __esm({
           margin_top: 32,
           margin_bottom: 32
         });
-        const icon = Gtk10.Image.new_from_file("assets/SendmeApp.png");
+        const icon = Gtk10.Image.new_from_file(assetPath("SendmeApp.png"));
         icon.set_pixel_size(128);
         box.append(icon);
         const title = new Gtk10.Label({
@@ -5605,6 +5740,39 @@ var init_TrayIcon = __esm({
   }
 });
 
+// src/apis/app_service.ts
+var AppService;
+var init_app_service = __esm({
+  "src/apis/app_service.ts"() {
+    "use strict";
+    init_AppConfig();
+    AppService = class {
+      constructor(api, settings) {
+        this.api = api;
+        this.settings = settings;
+      }
+      api;
+      settings;
+      async GetAppServices() {
+        const response = await this.api.get(
+          "GetAppService",
+          {
+            appKey: AppConfig.AppKey,
+            appName: AppConfig.AppName
+          },
+          { "serviceActivatedCode": "SM_PRO" },
+          {
+            cache: false,
+            ttl: 5 * 60 * 1e3
+          }
+        );
+        console.log(response);
+        return response;
+      }
+    };
+  }
+});
+
 // src/main.ts
 import Gtk11 from "gi://Gtk?version=4.0";
 import Adw4 from "gi://Adw?version=1";
@@ -5632,12 +5800,14 @@ var require_main = __commonJS({
     init_setupWizard();
     init_TrayIcon();
     init_paths();
+    init_app_service();
     Adw4.init();
     var SendMeApp = class {
       app;
       settingsStore;
       apiClient;
       authService;
+      appService;
       mainWindow = null;
       musicPage = null;
       discoveryService;
@@ -5659,17 +5829,96 @@ var require_main = __commonJS({
           flags: Gio11.ApplicationFlags.FLAGS_NONE
         });
         this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+          useBearerAuth: true,
           getAccessToken: () => this.settingsStore.accessToken,
-          getRefreshToken: () => this.settingsStore.refreshToken,
-          setTokens: (access, refresh) => this.settingsStore.saveTokens(access, refresh),
-          clearTokens: () => this.settingsStore.clearSession(),
+          setTokens: (accessToken, refreshToken) => {
+            this.settingsStore.accessToken = accessToken;
+          },
+          clearTokens: () => {
+            this.settingsStore.accessToken = "";
+          },
           onUnauthorized: () => {
             this.showLogin();
           }
         });
         this.authService = new AuthService(this.apiClient, this.settingsStore);
+        this.appService = new AppService(this.apiClient, this.settingsStore);
         this.loadCss();
         this.app.connect("activate", () => this.onActivate());
+      }
+      async GetProService() {
+        try {
+          const data = await this.appService.GetAppServices();
+          if (data && Array.isArray(data)) {
+            console.log("is array");
+            this.ShowServicesDialog(data, this.mainWindow);
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error("GetProService error:", message);
+        }
+      }
+      ShowServicesDialog(data, parent) {
+        const dialog = new Gtk11.Dialog({
+          title: "Available Services",
+          transient_for: parent,
+          modal: true
+        });
+        dialog.set_default_size(500, 450);
+        dialog.add_button("Close", Gtk11.ResponseType.CLOSE);
+        const content = dialog.get_content_area();
+        const listBox = new Gtk11.ListBox({
+          selection_mode: Gtk11.SelectionMode.NONE
+        });
+        const scroll = new Gtk11.ScrolledWindow({
+          vexpand: true,
+          hexpand: true,
+          min_content_height: 300
+        });
+        scroll.set_child(listBox);
+        content.append(scroll);
+        data.forEach((service) => {
+          const row = new Gtk11.ListBoxRow();
+          const box = new Gtk11.Box({
+            orientation: Gtk11.Orientation.VERTICAL,
+            spacing: 6,
+            margin_top: 12,
+            margin_bottom: 12,
+            margin_start: 12,
+            margin_end: 12
+          });
+          const name = new Gtk11.Label({
+            label: service.name,
+            xalign: 0,
+            wrap: true
+          });
+          name.add_css_class("heading");
+          const description = new Gtk11.Label({
+            label: service.description || "No description available",
+            xalign: 0,
+            wrap: true
+          });
+          description.add_css_class("dim-label");
+          const details = new Gtk11.Label({
+            label: `Activation Code: ${service.serviceActivatedCode}`,
+            xalign: 0
+          });
+          const status = new Gtk11.Label({
+            label: service.isActive ? "Active" : "Inactive",
+            xalign: 0
+          });
+          status.add_css_class(service.isActive ? "success" : "error");
+          box.append(name);
+          box.append(description);
+          box.append(details);
+          box.append(status);
+          row.set_child(box);
+          listBox.append(row);
+        });
+        dialog.connect("response", () => {
+          dialog.close();
+        });
+        dialog.present();
       }
       setupTray() {
         this.tray = new TrayIcon({
@@ -5770,7 +6019,6 @@ var require_main = __commonJS({
       }
       showLogin(parentWindow = null) {
         if (this.isLoginShown) return;
-        this.isLoginShown = true;
         const target = parentWindow || this.mainWindow;
         if (!target) {
           print("No target window for login");
@@ -6054,6 +6302,56 @@ var require_main = __commonJS({
           subtitle: `Connected to ${deviceIp}`
         });
         headerBar.set_title_widget(titleWidget);
+        const loginButton = new Gtk11.Button({
+          icon_name: this.settingsStore.loginUser ? "avatar-default-symbolic" : "system-users-symbolic",
+          tooltip_text: this.settingsStore.loginUser ? "Account" : "Login",
+          valign: Gtk11.Align.CENTER
+        });
+        loginButton.connect("clicked", () => {
+          if (!this.settingsStore.loginUser) {
+            this.showLogin();
+          } else {
+            this.showAccountDialog();
+          }
+        });
+        const proServiceButton = new Gtk11.Button({
+          icon_name: "graphics-symbolic",
+          tooltip_text: "Pro Service",
+          valign: Gtk11.Align.CENTER
+        });
+        loginButton.add_css_class("flat");
+        proServiceButton.add_css_class("flat");
+        proServiceButton.connect("clicked", () => {
+          this.GetProService();
+        });
+        const aboutButton = new Gtk11.Button({
+          icon_name: "help-about-symbolic",
+          tooltip_text: "About SendMe",
+          valign: Gtk11.Align.CENTER
+        });
+        aboutButton.connect("clicked", () => {
+          const aboutWindow = new Adw4.AboutWindow({
+            transient_for: this.mainWindow,
+            // Your main window
+            modal: true,
+            application_name: "SendMe",
+            application_icon: "com.nearby.sendme.app",
+            developer_name: "Nearby",
+            version: "1.0.1-beta",
+            comments: "A simple and fast file-sharing application for Linux and Android.",
+            website: "https://github.com/erfanxvv/SendMe",
+            developers: ["Nearby"],
+            copyright: "\xA9 2026 SendMe"
+          });
+          aboutWindow.add_link(
+            "GitHub Repository",
+            "https://github.com/erfanxvv/SendMe"
+          );
+          aboutWindow.present();
+        });
+        headerBar.pack_end(loginButton);
+        headerBar.pack_end(proServiceButton);
+        headerBar.pack_end(aboutButton);
         const statusBox = new Gtk11.Box({
           orientation: Gtk11.Orientation.HORIZONTAL,
           spacing: 6
@@ -6090,7 +6388,10 @@ var require_main = __commonJS({
         if (receivePageObj) {
           receivePageObj.set_icon_name("network-wireless-symbolic");
         }
-        const smsPage = new SmsPage(this.pairManager, this.tcpClient).createSmsPage();
+        const smsPage = new SmsPage(
+          this.pairManager,
+          this.tcpClient
+        ).createSmsPage();
         viewStack.add_titled(smsPage, "sms", "SMS");
         const smsPageObj = viewStack.get_page(smsPage);
         if (smsPageObj) {
@@ -6164,6 +6465,78 @@ var require_main = __commonJS({
           this.mainWindow.present();
         }
         this.setupTray();
+      }
+      showAccountDialog() {
+        const user = this.settingsStore.username;
+        if (!user) return;
+        const dialog = new Adw4.MessageDialog({
+          heading: "Your Account",
+          body: "Welcome to SendMe!",
+          transient_for: this.mainWindow
+        });
+        const content = new Gtk11.Box({
+          orientation: Gtk11.Orientation.VERTICAL,
+          spacing: 12
+        });
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        const avatar = new Gtk11.Image({
+          icon_name: "avatar-default-symbolic",
+          pixel_size: 64,
+          halign: Gtk11.Align.CENTER
+        });
+        content.append(avatar);
+        const username = new Gtk11.Label({
+          label: user ?? "SendMe User",
+          halign: Gtk11.Align.CENTER
+        });
+        username.add_css_class("title-2");
+        content.append(username);
+        const separator = new Gtk11.Separator({
+          orientation: Gtk11.Orientation.HORIZONTAL
+        });
+        content.append(separator);
+        const coffeeTitle = new Gtk11.Label({
+          label: "\u2615 Support SendMe",
+          halign: Gtk11.Align.CENTER
+        });
+        coffeeTitle.add_css_class("title-3");
+        content.append(coffeeTitle);
+        const coffeeDescription = new Gtk11.Label({
+          label: "Enjoying SendMe? Support its development by buying me a coffee!",
+          wrap: true,
+          justify: Gtk11.Justification.CENTER,
+          halign: Gtk11.Align.CENTER
+        });
+        coffeeDescription.add_css_class("dim-label");
+        content.append(coffeeDescription);
+        const donationBox = new Gtk11.Box({
+          orientation: Gtk11.Orientation.HORIZONTAL,
+          spacing: 12,
+          homogeneous: true
+        });
+        donationBox.set_halign(Gtk11.Align.CENTER);
+        const coffee5 = new Gtk11.Button({
+          label: "\u2615 $5",
+          hexpand: true
+        });
+        coffee5.add_css_class("suggested-action");
+        coffee5.connect("clicked", () => {
+        });
+        const coffee10 = new Gtk11.Button({
+          label: "\u2615 $10",
+          hexpand: true
+        });
+        coffee10.connect("clicked", () => {
+        });
+        donationBox.append(coffee5);
+        donationBox.append(coffee10);
+        content.append(donationBox);
+        dialog.set_extra_child(content);
+        dialog.add_response("close", "Close");
+        dialog.set_default_response("close");
+        dialog.set_close_response("close");
+        dialog.present();
       }
       cleanup() {
         if (this.sendPage) {

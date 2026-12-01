@@ -112,7 +112,7 @@ Requirements:
 Clone the repository:
 
 ```bash
-git clone YOUR_REPOSITORY_URL
+git clone https://github.com/erfanxvv/SendMe
 cd SendMe
 ```
 
@@ -134,7 +134,7 @@ npm start
 
 The Android application is maintained in a separate repository.
 
-[Android repository link will be added here.]
+ 
 
 Both applications work together to provide the complete SendMe experience.
 

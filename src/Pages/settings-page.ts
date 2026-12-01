@@ -3,216 +3,206 @@ import Adw from "@girs/adw-1";
 import Gio from "gi://Gio";
 import GObject from "gi://GObject";
 
-
 export class SettingsPage {
-    public createSettingsPage(parentWindow: Gtk.Window): Gtk.Widget {
-        const page = new Adw.PreferencesPage();
+  public createSettingsPage(parentWindow: Gtk.Window): Gtk.Widget {
+    const page = new Adw.PreferencesPage();
 
-       
-        const generalGroup = new Adw.PreferencesGroup({
-            title: 'General Settings',
-        });
+    const generalGroup = new Adw.PreferencesGroup({
+      title: "General Settings",
+    });
 
-        const deviceName = new Adw.EntryRow({
-            title: 'Device name',
-            text: 'Ubuntu Desktop',
-        });
+    const deviceName = new Adw.EntryRow({
+      title: "Device name",
+      text: "Ubuntu Desktop",
+    });
 
-        const autoAccept = new Adw.SwitchRow({
-            title: 'Auto accept',
-            subtitle: 'Save incoming files without confirmation',
-        });
+    const autoAccept = new Adw.SwitchRow({
+      title: "Auto accept",
+      subtitle: "Save incoming files without confirmation",
+    });
 
-    
-        const receiveFromOptions = Gtk.StringList.new([
-            "Everyone",
-            "Contacts Only",
-            "Nobody"
-        ]);
+    const receiveFromOptions = Gtk.StringList.new([
+      "Everyone",
+      "Contacts Only",
+      "Nobody",
+    ]);
 
-        const receiveFrom = new Adw.ComboRow({
-            title: 'Receive From',
-            subtitle: 'Who can discover and send files to this device',
-            model: receiveFromOptions,
-            selected: 0  
-        });
+    const receiveFrom = new Adw.ComboRow({
+      title: "Receive From",
+      subtitle: "Who can discover and send files to this device",
+      model: receiveFromOptions,
+      selected: 0,
+    });
 
-   
-        const pairDevices = new Adw.ActionRow({
-            title: 'Pair Device',
-            subtitle: 'Show and manage paired devices list',
-            activatable: true,
-        });
+    const pairDevices = new Adw.ActionRow({
+      title: "Pair Device",
+      subtitle: "Show and manage paired devices list",
+      activatable: true,
+    });
 
-       
-        const arrow = new Gtk.Image({
-            icon_name: 'go-next-symbolic',
-            valign: Gtk.Align.CENTER
-        });
-        pairDevices.add_suffix(arrow);
+    const arrow = new Gtk.Image({
+      icon_name: "go-next-symbolic",
+      valign: Gtk.Align.CENTER,
+    });
+    pairDevices.add_suffix(arrow);
 
-      
-        pairDevices.connect('activated', () => {
-            this.showPairDevicesDialog(parentWindow);
-        });
+    pairDevices.connect("activated", () => {
+      this.showPairDevicesDialog(parentWindow);
+    });
 
-        generalGroup.add(deviceName);
-        generalGroup.add(receiveFrom);
-        generalGroup.add(autoAccept);
-        generalGroup.add(pairDevices);
+    generalGroup.add(deviceName);
+    generalGroup.add(receiveFrom);
+    generalGroup.add(autoAccept);
+    generalGroup.add(pairDevices);
 
-       
-        const fileGroup = new Adw.PreferencesGroup({
-            title: 'Files & Storage',
-        });
+    const fileGroup = new Adw.PreferencesGroup({
+      title: "Files & Storage",
+    });
 
-        const saveLocation = new Adw.EntryRow({
-            title: 'Save Location',
-            text: '~/Downloads/SendMe',
-        });
+    const saveLocation = new Adw.EntryRow({
+      title: "Save Location",
+      text: "~/Downloads/SendMe",
+    });
 
-        const maxFileSize = new Adw.EntryRow({
-            title: 'Max File Size Accept(MB)',
-            text: '500',
-        });
+    const saveLocationWarning = new Adw.ActionRow({
+      title: "⚠ Downloads folder restriction",
+      subtitle: "You can only select a save path inside your Downloads folder.",
+    });
 
-        fileGroup.add(saveLocation);
-        fileGroup.add(maxFileSize);
- 
-        const notificationGroup = new Adw.PreferencesGroup({
-            title: 'Notifications & Sounds',
-        });
+    const maxFileSize = new Adw.EntryRow({
+      title: "Max File Size Accept(MB)",
+      text: "500",
+    });
 
-        
-        const enableNotifications = new Adw.SwitchRow({
-            title: 'Enable Notifications',
-            active: true
-        });
+    fileGroup.add(saveLocation);
+    fileGroup.add(saveLocationWarning);
+    fileGroup.add(maxFileSize);
 
-       
-        const soundOnReceive = new Adw.SwitchRow({
-            title: 'Play sound on receiving file',
-            active: true
-        });
+    const notificationGroup = new Adw.PreferencesGroup({
+      title: "Notifications & Sounds",
+    });
 
-         
-        const soundOnComplete = new Adw.SwitchRow({
-            title: 'Play sound on transfer complete',
-            active: true
-        });
+    const enableNotifications = new Adw.SwitchRow({
+      title: "Enable Notifications",
+      active: true,
+    });
 
- 
-        enableNotifications.bind_property(
-            'active',
-            soundOnReceive,
-            'sensitive',
-            GObject.BindingFlags.DEFAULT
-        );
-        enableNotifications.bind_property(
-            'active',
-            soundOnComplete,
-            'sensitive',
-         GObject.BindingFlags.DEFAULT
+    const soundOnReceive = new Adw.SwitchRow({
+      title: "Play sound on receiving file",
+      active: false,
+    });
 
-        );
+    const soundOnComplete = new Adw.SwitchRow({
+      title: "Play sound on transfer complete",
+      active: false,
+    });
 
-        notificationGroup.add(enableNotifications);
-        notificationGroup.add(soundOnReceive);
-        notificationGroup.add(soundOnComplete);
+    enableNotifications.sensitive = false;
+    soundOnReceive.sensitive = false;
+    soundOnComplete.sensitive = false;
 
-        // ==========================================
-        // ADD GROUPS TO PAGE
-        // ==========================================
-        page.add(generalGroup);
-        page.add(fileGroup);
-        page.add(notificationGroup);
+    enableNotifications.bind_property(
+      "active",
+      soundOnReceive,
+      "sensitive",
+      GObject.BindingFlags.DEFAULT,
+    );
+    enableNotifications.bind_property(
+      "active",
+      soundOnComplete,
+      "sensitive",
+      GObject.BindingFlags.DEFAULT,
+    );
 
-        return page;
-    }
+    notificationGroup.add(enableNotifications);
+    notificationGroup.add(soundOnReceive);
+    notificationGroup.add(soundOnComplete);
 
- 
-    private showPairDevicesDialog(parentWindow: Gtk.Window): void {
-        const dialog = new Gtk.Dialog({
-            title: 'Paired Devices',
-            transient_for: parentWindow,
-            modal: true,
-            default_width: 400,
-            default_height: 350,
-            use_header_bar: 1 // استفاده از HeaderBar استاندارد GNOME
-        });
+    // ==========================================
+    // ADD GROUPS TO PAGE
+    // ==========================================
+    page.add(generalGroup);
+    page.add(fileGroup);
+    page.add(notificationGroup);
 
-   
-        const contentArea = dialog.get_content_area();
-        contentArea.margin_top = 12;
-        contentArea.margin_bottom = 12;
-        contentArea.margin_start = 12;
-        contentArea.margin_end = 12;
-        contentArea.spacing = 10;
+    return page;
+  }
 
-        
-        const label = new Gtk.Label({
-            label: 'Manage your paired devices below:',
-            halign: Gtk.Align.START,
-            css_classes: ['dim-label']
-        });
-        contentArea.append(label);
+  private showPairDevicesDialog(parentWindow: Gtk.Window): void {
+    const dialog = new Gtk.Dialog({
+      title: "Paired Devices",
+      transient_for: parentWindow,
+      modal: true,
+      default_width: 400,
+      default_height: 350,
+      use_header_bar: 1, // استفاده از HeaderBar استاندارد GNOME
+    });
 
-    
-        const scrolledWindow = new Gtk.ScrolledWindow({
-            hscrollbar_policy: Gtk.PolicyType.NEVER,
-            vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-            min_content_height: 200,
-            vexpand: true
-        });
+    const contentArea = dialog.get_content_area();
+    contentArea.margin_top = 12;
+    contentArea.margin_bottom = 12;
+    contentArea.margin_start = 12;
+    contentArea.margin_end = 12;
+    contentArea.spacing = 10;
 
-        const listBox = new Gtk.ListBox({
-            selection_mode: Gtk.SelectionMode.NONE,
-            css_classes: ['boxed-list']  
-        });
+    const label = new Gtk.Label({
+      label: "Manage your paired devices below:",
+      halign: Gtk.Align.START,
+      css_classes: ["dim-label"],
+    });
+    contentArea.append(label);
 
-      
-        const mockDevices = [
-            { name: "Samsung A53 (Erfan)", type: "phone", status: "Connected" },
-            { name: "Linux Laptop", type: "computer", status: "Offline" }
-        ];
+    const scrolledWindow = new Gtk.ScrolledWindow({
+      hscrollbar_policy: Gtk.PolicyType.NEVER,
+      vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
+      min_content_height: 200,
+      vexpand: true,
+    });
 
-        mockDevices.forEach(device => {
-            const row = new Adw.ActionRow({
-                title: device.name,
-                subtitle: device.status
-            });
+    const listBox = new Gtk.ListBox({
+      selection_mode: Gtk.SelectionMode.NONE,
+      css_classes: ["boxed-list"],
+    });
 
-         
-            const icon = new Gtk.Image({
-                icon_name: device.type === 'phone' ? 'phone-symbolic' : 'computer-symbolic'
-            });
-            row.add_prefix(icon);
+    const mockDevices = [
+      { name: "Samsung A53 (Erfan)", type: "phone", status: "Connected" },
+      { name: "Linux Laptop", type: "computer", status: "Offline" },
+    ];
 
-            
-            const disconnectBtn = new Gtk.Button({
-                icon_name: 'user-trash-symbolic',
-                valign: Gtk.Align.CENTER,
-                css_classes: ['destructive-action', 'flat']
-            });
-            
-            disconnectBtn.connect('clicked', () => {
-                
-                listBox.remove(row);
-            });
+    mockDevices.forEach((device) => {
+      const row = new Adw.ActionRow({
+        title: device.name,
+        subtitle: device.status,
+      });
 
-            row.add_suffix(disconnectBtn);
-            listBox.append(row);
-        });
+      const icon = new Gtk.Image({
+        icon_name:
+          device.type === "phone" ? "phone-symbolic" : "computer-symbolic",
+      });
+      row.add_prefix(icon);
 
-        scrolledWindow.set_child(listBox);
-        contentArea.append(scrolledWindow);
+      const disconnectBtn = new Gtk.Button({
+        icon_name: "user-trash-symbolic",
+        valign: Gtk.Align.CENTER,
+        css_classes: ["destructive-action", "flat"],
+      });
 
-     
-        dialog.add_button('Close', Gtk.ResponseType.CLOSE);
-        dialog.connect('response', () => {
-            dialog.destroy();
-        });
+      disconnectBtn.connect("clicked", () => {
+        listBox.remove(row);
+      });
 
-        dialog.present();
-    }
+      row.add_suffix(disconnectBtn);
+      listBox.append(row);
+    });
+
+    scrolledWindow.set_child(listBox);
+    contentArea.append(scrolledWindow);
+
+    dialog.add_button("Close", Gtk.ResponseType.CLOSE);
+    dialog.connect("response", () => {
+      dialog.destroy();
+    });
+
+    dialog.present();
+  }
 }

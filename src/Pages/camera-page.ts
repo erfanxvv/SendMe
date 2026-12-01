@@ -20,6 +20,10 @@ export class CameraPage {
   private previewFrame!: Gtk.Frame;
   private previewBox!: Gtk.Box;
 
+  private streamButton!: Gtk.Button;
+  private isStreaming = false;
+  private isStarting = false;
+
   private cameraStarted = false;
 
   constructor(tcpClient: TcpClient) {
@@ -163,6 +167,15 @@ export class CameraPage {
       valign: Gtk.Align.CENTER,
     });
 
+    this.streamButton = new Gtk.Button({
+      hexpand: false,
+    });
+
+    this.streamButton.add_css_class("suggested-action");
+    this.streamButton.add_css_class("pill");
+
+    this.updateStreamButton();
+
     // Switch camera button
 
     this.switchCameraButton = new Gtk.Button({
@@ -247,8 +260,12 @@ export class CameraPage {
       void this.takeShot();
     });
 
-    // ─── Assemble page ───────────────────────────
+    this.streamButton.connect("clicked", () => {
+      void this.toggleStreaming();
+    });
 
+    // ─── Assemble page ───────────────────────────
+    controls.append(this.streamButton);
     controls.append(this.switchCameraButton);
     controls.append(this.takeShotButton);
 
@@ -257,13 +274,67 @@ export class CameraPage {
     mainBox.append(controls);
     mainBox.append(saveLocation);
 
+    this.switchCameraButton.set_sensitive(false);
+    this.takeShotButton.set_sensitive(false);
+
     // Start only after the complete UI is constructed.
-    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-      void this.startCamera();
-      return GLib.SOURCE_REMOVE;
-    });
+    // GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+    //   void this.startCamera();
+    //   return GLib.SOURCE_REMOVE;
+    // });
 
     return mainBox;
+  }
+
+  private async toggleStreaming(): Promise<void> {
+    if (this.isStarting) return;
+
+    if (this.isStreaming) {
+      await this.stopCamera();
+      return;
+    }
+
+    this.isStarting = true;
+    this.streamButton.set_sensitive(false);
+
+    try {
+      await this.startCamera();
+    } finally {
+      this.isStarting = false;
+      this.streamButton.set_sensitive(true);
+      this.updateStreamButton();
+    }
+  }
+
+  private updateStreamButton(): void {
+    const box = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 8,
+    });
+
+    box.append(
+      new Gtk.Image({
+        icon_name: this.isStreaming
+          ? "media-playback-stop-symbolic"
+          : "media-playback-start-symbolic",
+      }),
+    );
+
+    box.append(
+      new Gtk.Label({
+        label: this.isStreaming ? "Stop Streaming" : "Start Streaming",
+      }),
+    );
+
+    this.streamButton.set_child(box);
+
+    if (this.isStreaming) {
+      this.streamButton.remove_css_class("suggested-action");
+      this.streamButton.add_css_class("destructive-action");
+    } else {
+      this.streamButton.remove_css_class("destructive-action");
+      this.streamButton.add_css_class("suggested-action");
+    }
   }
 
   // ─────────────────────────────────────────────
@@ -276,9 +347,7 @@ export class CameraPage {
     }
 
     try {
-      const texture = Gdk.Texture.new_from_bytes(
-        GLib.Bytes.new(jpeg),
-      );
+      const texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(jpeg));
 
       this.preview.set_paintable(texture);
 
@@ -307,6 +376,15 @@ export class CameraPage {
     try {
       this.statusLabel.set_label("Connecting…");
 
+      this.cameraStarted = true;
+      this.isStreaming = true;
+
+      this.statusLabel.set_label("Streaming");
+      this.updateStreamButton();
+
+      this.switchCameraButton.set_sensitive(true);
+      this.takeShotButton.set_sensitive(true);
+
       // Establish stream connection first.
       await this.streamClient.connect(device.ip);
 
@@ -323,6 +401,11 @@ export class CameraPage {
 
       console.log("[Camera] Started");
     } catch (error) {
+      this.isStreaming = false;
+      this.updateStreamButton();
+
+      this.switchCameraButton.set_sensitive(false);
+      this.takeShotButton.set_sensitive(false);
       this.streamClient.stop();
 
       this.cameraStarted = false;
@@ -388,14 +471,9 @@ export class CameraPage {
 
   private saveCapture(jpeg: Uint8Array): void {
     try {
-      const timestamp = new Date()
-        .toISOString()
-        .replace(/[:.]/g, "-");
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 
-      const path = GLib.build_filenamev([
-        this.root,
-        `IMG_${timestamp}.jpg`,
-      ]);
+      const path = GLib.build_filenamev([this.root, `IMG_${timestamp}.jpg`]);
 
       GLib.file_set_contents(path, jpeg);
 
@@ -418,6 +496,12 @@ export class CameraPage {
     if (this.cameraStarted) {
       try {
         await this.tcpClient.sendCommand("CAMERA_STOP");
+        this.isStreaming = false;
+
+        this.switchCameraButton.set_sensitive(false);
+        this.takeShotButton.set_sensitive(false);
+
+        this.updateStreamButton();
       } catch (error) {
         console.error("[Camera] Stop failed:", error);
       }

@@ -53,8 +53,28 @@
   padding: 8px 12px;
 }
 
-/* Entry focus style */
+ 
 entry:focus {
   border-color: #57b397;
   box-shadow: 0 0 0 2px alpha(#57b397, 0.3);
+}
+
+ 
+
+.boxed-list {
+    border-radius: 12px;
+}
+
+progressbar {
+    min-height: 8px;
+}
+
+progressbar trough {
+    min-height: 8px;
+    border-radius: 20px;
+}
+
+progressbar progress {
+    min-height: 8px;
+    border-radius: 20px;
 }

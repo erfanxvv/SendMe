@@ -1,7 +1,7 @@
 import Gtk from 'gi://Gtk?version=4.0';
 import Adw from 'gi://Adw?version=1';
 import GObject from 'gi://GObject?version=2.0';
-import { AuthService } from '../Core/auth-service';
+import { AuthService } from '../apis/auth-service';
 
 export const LoginDialog = GObject.registerClass(
 class LoginDialog extends Adw.Window {

@@ -1,38 +1,36 @@
 import Gtk from "gi://Gtk?version=4.0";
 import Adw from "gi://Adw?version=1";
+import { assetPath } from "../Core/paths";
 
 export class SetupWizard {
   private window: Adw.ApplicationWindow;
   private stack: Gtk.Stack;
   private onComplete: () => void;
 
-  constructor(
-  parent: Adw.ApplicationWindow,
-  onComplete: () => void
-) {
-  this.onComplete = onComplete;
+  constructor(parent: Adw.ApplicationWindow, onComplete: () => void) {
+    this.onComplete = onComplete;
 
-  this.window = new Adw.ApplicationWindow({
-    application: parent.get_application() as Adw.Application,
-    transient_for: parent,
-    modal: true,
-    title: "Welcome to SendMe",
-    default_width: 560,
-    default_height: 600,
-    resizable: false,
-  });
+    this.window = new Adw.ApplicationWindow({
+      application: parent.get_application() as Adw.Application,
+      transient_for: parent,
+      modal: true,
+      title: "Welcome to SendMe",
+      default_width: 560,
+      default_height: 600,
+      resizable: false,
+    });
 
-  this.stack = new Gtk.Stack({
-    transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
-    vexpand: true,
-  });
+    this.stack = new Gtk.Stack({
+      transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+      vexpand: true,
+    });
 
-  this.stack.add_named(this.createWelcomePage(), "welcome");
-  this.stack.add_named(this.createFirewallPage(), "firewall");
-  this.stack.add_named(this.createAndroidPage(), "android");
+    this.stack.add_named(this.createWelcomePage(), "welcome");
+    this.stack.add_named(this.createFirewallPage(), "firewall");
+    this.stack.add_named(this.createAndroidPage(), "android");
 
-  this.window.set_content(this.stack);
-}
+    this.window.set_content(this.stack);
+  }
 
   private createWelcomePage(): Gtk.Widget {
     const box = new Gtk.Box({
@@ -47,10 +45,9 @@ export class SetupWizard {
     });
 
     // App logo
-    const icon = Gtk.Image.new_from_file("assets/SendmeApp.png");
+    const icon = Gtk.Image.new_from_file(assetPath("SendmeApp.png"));
     icon.set_pixel_size(128);
     box.append(icon);
-
     // Title
     const title = new Gtk.Label({
       label: "Welcome to SendMe",
@@ -128,7 +125,6 @@ export class SetupWizard {
 
     button.connect("clicked", () => {
       this.stack.set_visible_child_name("android");
-     
     });
 
     box.append(explanation);
@@ -157,18 +153,16 @@ export class SetupWizard {
 
     const androidDownloadbutton = new Gtk.Button({
       label: "Download Android App",
-       
     });
 
-     const button = new Gtk.Button({
+    const button = new Gtk.Button({
       label: "Continue to Discovery",
       css_classes: ["suggested-action"],
     });
 
     androidDownloadbutton.connect("clicked", () => {});
 
-     button.connect("clicked", () => {
- 
+    button.connect("clicked", () => {
       this.window.close();
       this.onComplete();
     });

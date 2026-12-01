@@ -10,7 +10,7 @@ import { ReceivePage } from "./Pages/receive-page";
 import { MusicPage } from "./Pages/music-page";
 import { SettingsPage } from "./Pages/settings-page";
 import { CameraPage } from "./Pages/camera-page";
-import { AuthService } from "./Core/auth-service";
+import { AuthService } from "./apis/auth-service";
 import { SettingsStore } from "./Core/settings-store";
 import { ApiClientBase } from "./Services/ApiClientBase";
 import { LoginDialog } from "./Pages/login";
@@ -22,6 +22,7 @@ import { SetupWizard } from "./Pages/setupWizard";
 import { TrayIcon } from "./Core/TrayIcon";
 import { assetPath } from "./Core/paths";
 import Notify from "gi://Notify";
+import { AppService } from "./apis/app_service";
 Adw.init();
 
 class SendMeApp {
@@ -29,6 +30,7 @@ class SendMeApp {
   private readonly settingsStore: SettingsStore;
   private readonly apiClient: ApiClientBase;
   private readonly authService: AuthService;
+  private readonly appService: AppService;
   private mainWindow: Adw.ApplicationWindow | null = null;
   private musicPage: MusicPage | null = null;
   private discoveryService: DiscoveryService;
@@ -41,7 +43,9 @@ class SendMeApp {
   private discoveryCallback: ((device: PairedDevice) => void) | null = null;
   private tcpClient: TcpClient | null = null;
   private tray: TrayIcon | null = null;
-  
+  private initializedPages = new Set<string>();
+  private pageContainers = new Map<string, Gtk.Box>();
+  private viewStack: Adw.ViewStack | null = null;
 
   constructor() {
     // Initialize PairManager and DiscoveryService
@@ -57,22 +61,126 @@ class SendMeApp {
     });
 
     this.apiClient = new ApiClientBase(AppUrls.apiBaseUrl, {
+      useBearerAuth: true,
+
       getAccessToken: () => this.settingsStore.accessToken,
-      getRefreshToken: () => this.settingsStore.refreshToken,
-      setTokens: (access, refresh) =>
-        this.settingsStore.saveTokens(access, refresh),
-      clearTokens: () => this.settingsStore.clearSession(),
+
+      setTokens: (accessToken, refreshToken) => {
+        this.settingsStore.accessToken = accessToken;
+      },
+
+      clearTokens: () => {
+        this.settingsStore.accessToken = "";
+      },
+
       onUnauthorized: () => {
         this.showLogin();
       },
     });
 
     this.authService = new AuthService(this.apiClient, this.settingsStore);
+    this.appService = new AppService(this.apiClient, this.settingsStore);
 
     // Load CSS after app is created but before activation
     this.loadCss();
 
     this.app.connect("activate", () => this.onActivate());
+  }
+
+  private async GetProService() {
+    try {
+      const data = await this.appService.GetAppServices();
+
+      if (data && Array.isArray(data)) {
+        console.log("is array");
+        this.ShowServicesDialog(data, this.mainWindow!);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("GetProService error:", message);
+    }
+  }
+
+  private ShowServicesDialog(data: any[], parent: Gtk.Window) {
+    const dialog = new Gtk.Dialog({
+      title: "Available Services",
+      transient_for: parent,
+      modal: true,
+    });
+
+    dialog.set_default_size(500, 450);
+
+    dialog.add_button("Close", Gtk.ResponseType.CLOSE);
+
+    const content = dialog.get_content_area();
+
+    const listBox = new Gtk.ListBox({
+      selection_mode: Gtk.SelectionMode.NONE,
+    });
+
+    const scroll = new Gtk.ScrolledWindow({
+      vexpand: true,
+      hexpand: true,
+      min_content_height: 300,
+    });
+
+    scroll.set_child(listBox);
+    content.append(scroll);
+
+    data.forEach((service) => {
+      const row = new Gtk.ListBoxRow();
+
+      const box = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL,
+        spacing: 6,
+        margin_top: 12,
+        margin_bottom: 12,
+        margin_start: 12,
+        margin_end: 12,
+      });
+
+      const name = new Gtk.Label({
+        label: service.name,
+        xalign: 0,
+        wrap: true,
+      });
+
+      name.add_css_class("heading");
+
+      const description = new Gtk.Label({
+        label: service.description || "No description available",
+        xalign: 0,
+        wrap: true,
+      });
+
+      description.add_css_class("dim-label");
+
+      const details = new Gtk.Label({
+        label: `Activation Code: ${service.serviceActivatedCode}`,
+        xalign: 0,
+      });
+
+      const status = new Gtk.Label({
+        label: service.isActive ? "Active" : "Inactive",
+        xalign: 0,
+      });
+
+      status.add_css_class(service.isActive ? "success" : "error");
+
+      box.append(name);
+      box.append(description);
+      box.append(details);
+      box.append(status);
+
+      row.set_child(box);
+      listBox.append(row);
+    });
+
+    dialog.connect("response", () => {
+      dialog.close();
+    });
+
+    dialog.present();
   }
 
   private setupTray(): void {
@@ -188,9 +296,10 @@ class SendMeApp {
       print("Could not load CSS:", e);
     }
   }
+
   private showLogin(parentWindow: Gtk.Window | null = null): void {
     if (this.isLoginShown) return;
-    this.isLoginShown = true;
+    // this.isLoginShown = true;
 
     const target = parentWindow || this.mainWindow;
     if (!target) {
@@ -565,27 +674,97 @@ class SendMeApp {
     });
 
     const headerBar = new Adw.HeaderBar();
+
     const titleWidget = new Adw.WindowTitle({
       title: `SendMe - ${deviceName}`,
       subtitle: `Connected to ${deviceIp}`,
     });
+
     headerBar.set_title_widget(titleWidget);
 
-    // Add device status indicator
+    // Login button
+    const loginButton = new Gtk.Button({
+      icon_name: this.settingsStore.loginUser
+        ? "avatar-default-symbolic"
+        : "system-users-symbolic",
+      tooltip_text: this.settingsStore.loginUser ? "Account" : "Login",
+      valign: Gtk.Align.CENTER,
+    });
+
+    loginButton.connect("clicked", () => {
+      if (!this.settingsStore.loginUser) {
+        this.showLogin();
+      } else {
+        this.showAccountDialog();
+      }
+    });
+
+    const proServiceButton = new Gtk.Button({
+      icon_name: "graphics-symbolic",
+      tooltip_text: "Pro Service",
+      valign: Gtk.Align.CENTER,
+    });
+
+    loginButton.add_css_class("flat");
+    proServiceButton.add_css_class("flat");
+
+    proServiceButton.connect("clicked", () => {
+      this.GetProService();
+    });
+
+    const aboutButton = new Gtk.Button({
+      icon_name: "help-about-symbolic",
+      tooltip_text: "About SendMe",
+      valign: Gtk.Align.CENTER,
+    });
+
+    aboutButton.connect("clicked", () => {
+      const aboutWindow = new Adw.AboutWindow({
+        transient_for: this.mainWindow, // Your main window
+        modal: true,
+        application_name: "SendMe",
+        application_icon: "com.nearby.sendme.app",
+        developer_name: "Nearby",
+        version: "1.0.1-beta",
+        comments:
+          "A simple and fast file-sharing application for Linux and Android.",
+        website: "https://github.com/erfanxvv/SendMe",
+        developers: ["Nearby"],
+        copyright: "© 2026 SendMe",
+      });
+
+      aboutWindow.add_link(
+        "GitHub Repository",
+        "https://github.com/erfanxvv/SendMe",
+      );
+
+      aboutWindow.present();
+    });
+
+    headerBar.pack_end(loginButton);
+    headerBar.pack_end(proServiceButton);
+    headerBar.pack_end(aboutButton);
+
+    // Device status indicator
     const statusBox = new Gtk.Box({
       orientation: Gtk.Orientation.HORIZONTAL,
       spacing: 6,
     });
+
     const statusIcon = new Gtk.Image({
       icon_name: "network-wireless-symbolic",
       pixel_size: 16,
     });
+
     const statusLabel = new Gtk.Label({
       label: "● Online",
     });
+
     statusLabel.add_css_class("accent");
+
     statusBox.append(statusIcon);
     statusBox.append(statusLabel);
+
     headerBar.pack_end(statusBox);
 
     const viewStack = new Adw.ViewStack({
@@ -593,69 +772,50 @@ class SendMeApp {
       hexpand: true,
     });
 
-    // Create SendPage
-    this.sendPage = new SendPage(
-      this.discoveryService,
-      this.pairManager,
-      this.tcpClient!,
+    this.viewStack = viewStack;
+
+    // Register pages without creating their actual UI.
+
+    this.addLazyPage(viewStack, "send", "Send", "document-send-symbolic");
+
+    this.addLazyPage(
+      viewStack,
+      "receive",
+      "Receive",
+      "network-wireless-symbolic",
     );
-    const sendWidget = this.sendPage.createSendPage();
-    viewStack.add_titled(sendWidget, "send", "Send");
-    const sendPageObj = viewStack.get_page(sendWidget);
-    if (sendPageObj) {
-      sendPageObj.set_icon_name("document-send-symbolic");
-    }
 
-    const receivePage = new ReceivePage(this.tcpClient!).createReceivePage();
-    viewStack.add_titled(receivePage, "receive", "Receive");
-    const receivePageObj = viewStack.get_page(receivePage);
-    if (receivePageObj) {
-      receivePageObj.set_icon_name("network-wireless-symbolic");
-    }
+    this.addLazyPage(viewStack, "sms", "SMS", "chat-message-new-symbolic");
 
-    const smsPage = new SmsPage(this.pairManager, this.tcpClient!).createSmsPage();
-    viewStack.add_titled(smsPage, "sms", "SMS");
-    const smsPageObj = viewStack.get_page(smsPage);
-    if (smsPageObj) {
-      smsPageObj.set_icon_name("chat-message-new-symbolic");
-    }
+    this.addLazyPage(viewStack, "phone", "Phone", "call-start-symbolic");
 
-    const phonePage = new PhonePage(
-      this.mainWindow,
-      this.tcpClient!,
-    ).createPhonePage();
-    viewStack.add_titled(phonePage, "phone", "Phone");
-    const phonePageObj = viewStack.get_page(phonePage);
-    if (phonePageObj) {
-      phonePageObj.set_icon_name("call-start-symbolic");
-    }
+    this.addLazyPage(viewStack, "music", "Music", "music-artist-symbolic");
 
-    this.musicPage = new MusicPage(this.tcpClient!);
+    this.addLazyPage(viewStack, "camera", "Camera", "camera-photo-symbolic");
 
-    const musicWidget = this.musicPage.createMusicPage();
+    this.addLazyPage(
+      viewStack,
+      "settings",
+      "Settings",
+      "preferences-system-symbolic",
+    );
 
-    viewStack.add_titled(musicWidget, "music", "Music");
-    const musicPageObj = viewStack.get_page(musicWidget);
-    if (musicPageObj) {
-      musicPageObj.set_icon_name("music-artist-symbolic");
-    }
+    // Initialize pages only when selected.
+    viewStack.connect("notify::visible-child-name", () => {
+      const pageName = viewStack.get_visible_child_name();
 
-    const cameraPage = new CameraPage(this.tcpClient!).createCameraPage();
+      if (!pageName) return;
 
-    viewStack.add_titled(cameraPage, "camera", "Camera");
+      print(`[UI] Active page: ${pageName}`);
 
-    const cameraPageObj = viewStack.get_page(cameraPage);
-    if (cameraPageObj) {
-      cameraPageObj.set_icon_name("camera-photo-symbolic");
-    }
+      this.initializePage(pageName);
+    });
 
-    const settingsPage = new SettingsPage().createSettingsPage(this.mainWindow);
-    viewStack.add_titled(settingsPage, "settings", "Settings");
-    const settingsPageObj = viewStack.get_page(settingsPage);
-    if (settingsPageObj) {
-      settingsPageObj.set_icon_name("preferences-system-symbolic");
-    }
+    // Start with Send page.
+    viewStack.set_visible_child_name("send");
 
+    // Initialize initial page.
+    this.initializePage("send");
     viewStack.connect("notify::visible-child-name", () => {
       const pageName = viewStack.get_visible_child_name();
 
@@ -679,6 +839,105 @@ class SendMeApp {
     this.mainWindow.set_content(rootBox);
     this.mainWindow.present();
     print("Main UI presented");
+  }
+
+  private initializePage(pageName: string): void {
+    if (this.initializedPages.has(pageName)) {
+      return;
+    }
+
+    const container = this.pageContainers.get(pageName);
+
+    if (!container || !this.tcpClient) {
+      return;
+    }
+
+    print(`[UI] Initializing ${pageName} page...`);
+
+    let widget: Gtk.Widget | null = null;
+
+    switch (pageName) {
+      case "send": {
+        this.sendPage = new SendPage(
+          this.discoveryService,
+          this.pairManager,
+          this.tcpClient,
+        );
+
+        widget = this.sendPage.createSendPage();
+        break;
+      }
+
+      case "receive": {
+        widget = new ReceivePage(this.tcpClient).createReceivePage();
+        break;
+      }
+
+      case "sms": {
+        widget = new SmsPage(this.pairManager, this.tcpClient).createSmsPage();
+        break;
+      }
+
+      case "phone": {
+        widget = new PhonePage(
+          this.mainWindow!,
+          this.tcpClient,
+        ).createPhonePage();
+        break;
+      }
+
+      case "music": {
+        this.musicPage = new MusicPage(this.tcpClient);
+        widget = this.musicPage.createMusicPage();
+        break;
+      }
+
+      case "camera": {
+        const cameraPage = new CameraPage(this.tcpClient);
+        widget = cameraPage.createCameraPage();
+        break;
+      }
+
+      case "settings": {
+        widget = new SettingsPage().createSettingsPage(this.mainWindow!);
+        break;
+      }
+    }
+
+    if (!widget) {
+      return;
+    }
+
+    // Insert actual page into its existing container.
+    container.append(widget);
+
+    this.initializedPages.add(pageName);
+
+    print(`[UI] ${pageName} page initialized`);
+  }
+
+  private addLazyPage(
+    stack: Adw.ViewStack,
+    name: string,
+    title: string,
+    icon: string,
+  ): void {
+    // Empty container; actual page will be created later.
+    const container = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      hexpand: true,
+      vexpand: true,
+    });
+
+    stack.add_titled(container, name, title);
+
+    const page = stack.get_page(container);
+
+    if (page) {
+      page.set_icon_name(icon);
+    }
+
+    this.pageContainers.set(name, container);
   }
 
   private onActivate() {
@@ -707,13 +966,113 @@ class SendMeApp {
     this.setupTray();
   }
 
+  private showAccountDialog(): void {
+    const user = this.settingsStore.username;
+
+    if (!user) return;
+
+    const dialog = new Adw.MessageDialog({
+      heading: "Your Account",
+      body: "Welcome to SendMe!",
+      transient_for: this.mainWindow,
+    });
+
+    // User information
+    const content = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      spacing: 12,
+    });
+
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+
+    const avatar = new Gtk.Image({
+      icon_name: "avatar-default-symbolic",
+      pixel_size: 64,
+      halign: Gtk.Align.CENTER,
+    });
+
+    content.append(avatar);
+
+    const username = new Gtk.Label({
+      label: user ?? "SendMe User",
+      halign: Gtk.Align.CENTER,
+    });
+
+    username.add_css_class("title-2");
+    content.append(username);
+
+    // Coffee section
+    const separator = new Gtk.Separator({
+      orientation: Gtk.Orientation.HORIZONTAL,
+    });
+
+    content.append(separator);
+
+    const coffeeTitle = new Gtk.Label({
+      label: "☕ Support SendMe",
+      halign: Gtk.Align.CENTER,
+    });
+
+    coffeeTitle.add_css_class("title-3");
+    content.append(coffeeTitle);
+
+    const coffeeDescription = new Gtk.Label({
+      label: "Enjoying SendMe? Support its development by buying me a coffee!",
+      wrap: true,
+      justify: Gtk.Justification.CENTER,
+      halign: Gtk.Align.CENTER,
+    });
+
+    coffeeDescription.add_css_class("dim-label");
+    content.append(coffeeDescription);
+
+    // Donation buttons
+    const donationBox = new Gtk.Box({
+      orientation: Gtk.Orientation.HORIZONTAL,
+      spacing: 12,
+      homogeneous: true,
+    });
+
+    donationBox.set_halign(Gtk.Align.CENTER);
+
+    const coffee5 = new Gtk.Button({
+      label: "☕ $5",
+      hexpand: true,
+    });
+
+    coffee5.add_css_class("suggested-action");
+
+    coffee5.connect("clicked", () => {
+      // TODO: Implement $5 donation
+    });
+
+    const coffee10 = new Gtk.Button({
+      label: "☕ $10",
+      hexpand: true,
+    });
+
+    coffee10.connect("clicked", () => {
+      // TODO: Implement $10 donation
+    });
+
+    donationBox.append(coffee5);
+    donationBox.append(coffee10);
+
+    content.append(donationBox);
+
+    dialog.set_extra_child(content);
+
+    dialog.add_response("close", "Close");
+    dialog.set_default_response("close");
+    dialog.set_close_response("close");
+
+    dialog.present();
+  }
+
   private cleanup(): void {
-    if (this.sendPage) {
-      this.sendPage.cleanup();
-    }
-    if (this.discoveryService) {
-      this.discoveryService.stop();
-    }
+    this.sendPage?.cleanup();
+    this.discoveryService?.stop();
     this.musicPage?.cleanup();
   }
 
@@ -730,7 +1089,7 @@ class SendMeApp {
 
     print(`Starting TCP client for ${device.ip}`);
 
-     console.log("main client")
+    console.log("main client");
     this.tcpClient = new TcpClient(device);
 
     // Start receiving immediately
@@ -747,9 +1106,9 @@ class SendMeApp {
       console.log("PHONE EVENT:", event.event, event.data);
 
       if (event.event === "Test_Test") {
-         const notification = Notify.Notification.new(
+        const notification = Notify.Notification.new(
           "Incoming test event",
-           "test",
+          "test",
           null,
         );
         notification.show();
