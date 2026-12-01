@@ -43,6 +43,9 @@ class SendMeApp {
   private discoveryCallback: ((device: PairedDevice) => void) | null = null;
   private tcpClient: TcpClient | null = null;
   private tray: TrayIcon | null = null;
+  private initializedPages = new Set<string>();
+  private pageContainers = new Map<string, Gtk.Box>();
+  private viewStack: Adw.ViewStack | null = null;
 
   constructor() {
     // Initialize PairManager and DiscoveryService
@@ -293,6 +296,7 @@ class SendMeApp {
       print("Could not load CSS:", e);
     }
   }
+
   private showLogin(parentWindow: Gtk.Window | null = null): void {
     if (this.isLoginShown) return;
     // this.isLoginShown = true;
@@ -768,72 +772,50 @@ class SendMeApp {
       hexpand: true,
     });
 
-    // Create SendPage
-    this.sendPage = new SendPage(
-      this.discoveryService,
-      this.pairManager,
-      this.tcpClient!,
+    this.viewStack = viewStack;
+
+    // Register pages without creating their actual UI.
+
+    this.addLazyPage(viewStack, "send", "Send", "document-send-symbolic");
+
+    this.addLazyPage(
+      viewStack,
+      "receive",
+      "Receive",
+      "network-wireless-symbolic",
     );
-    const sendWidget = this.sendPage.createSendPage();
-    viewStack.add_titled(sendWidget, "send", "Send");
-    const sendPageObj = viewStack.get_page(sendWidget);
-    if (sendPageObj) {
-      sendPageObj.set_icon_name("document-send-symbolic");
-    }
 
-    const receivePage = new ReceivePage(this.tcpClient!).createReceivePage();
-    viewStack.add_titled(receivePage, "receive", "Receive");
-    const receivePageObj = viewStack.get_page(receivePage);
-    if (receivePageObj) {
-      receivePageObj.set_icon_name("network-wireless-symbolic");
-    }
+    this.addLazyPage(viewStack, "sms", "SMS", "chat-message-new-symbolic");
 
-    const smsPage = new SmsPage(
-      this.pairManager,
-      this.tcpClient!,
-    ).createSmsPage();
-    viewStack.add_titled(smsPage, "sms", "SMS");
-    const smsPageObj = viewStack.get_page(smsPage);
-    if (smsPageObj) {
-      smsPageObj.set_icon_name("chat-message-new-symbolic");
-    }
+    this.addLazyPage(viewStack, "phone", "Phone", "call-start-symbolic");
 
-    const phonePage = new PhonePage(
-      this.mainWindow,
-      this.tcpClient!,
-    ).createPhonePage();
-    viewStack.add_titled(phonePage, "phone", "Phone");
-    const phonePageObj = viewStack.get_page(phonePage);
-    if (phonePageObj) {
-      phonePageObj.set_icon_name("call-start-symbolic");
-    }
+    this.addLazyPage(viewStack, "music", "Music", "music-artist-symbolic");
 
-    this.musicPage = new MusicPage(this.tcpClient!);
+    this.addLazyPage(viewStack, "camera", "Camera", "camera-photo-symbolic");
 
-    const musicWidget = this.musicPage.createMusicPage();
+    this.addLazyPage(
+      viewStack,
+      "settings",
+      "Settings",
+      "preferences-system-symbolic",
+    );
 
-    viewStack.add_titled(musicWidget, "music", "Music");
-    const musicPageObj = viewStack.get_page(musicWidget);
-    if (musicPageObj) {
-      musicPageObj.set_icon_name("music-artist-symbolic");
-    }
+    // Initialize pages only when selected.
+    viewStack.connect("notify::visible-child-name", () => {
+      const pageName = viewStack.get_visible_child_name();
 
-    const cameraPage = new CameraPage(this.tcpClient!).createCameraPage();
+      if (!pageName) return;
 
-    viewStack.add_titled(cameraPage, "camera", "Camera");
+      print(`[UI] Active page: ${pageName}`);
 
-    const cameraPageObj = viewStack.get_page(cameraPage);
-    if (cameraPageObj) {
-      cameraPageObj.set_icon_name("camera-photo-symbolic");
-    }
+      this.initializePage(pageName);
+    });
 
-    const settingsPage = new SettingsPage().createSettingsPage(this.mainWindow);
-    viewStack.add_titled(settingsPage, "settings", "Settings");
-    const settingsPageObj = viewStack.get_page(settingsPage);
-    if (settingsPageObj) {
-      settingsPageObj.set_icon_name("preferences-system-symbolic");
-    }
+    // Start with Send page.
+    viewStack.set_visible_child_name("send");
 
+    // Initialize initial page.
+    this.initializePage("send");
     viewStack.connect("notify::visible-child-name", () => {
       const pageName = viewStack.get_visible_child_name();
 
@@ -857,6 +839,105 @@ class SendMeApp {
     this.mainWindow.set_content(rootBox);
     this.mainWindow.present();
     print("Main UI presented");
+  }
+
+  private initializePage(pageName: string): void {
+    if (this.initializedPages.has(pageName)) {
+      return;
+    }
+
+    const container = this.pageContainers.get(pageName);
+
+    if (!container || !this.tcpClient) {
+      return;
+    }
+
+    print(`[UI] Initializing ${pageName} page...`);
+
+    let widget: Gtk.Widget | null = null;
+
+    switch (pageName) {
+      case "send": {
+        this.sendPage = new SendPage(
+          this.discoveryService,
+          this.pairManager,
+          this.tcpClient,
+        );
+
+        widget = this.sendPage.createSendPage();
+        break;
+      }
+
+      case "receive": {
+        widget = new ReceivePage(this.tcpClient).createReceivePage();
+        break;
+      }
+
+      case "sms": {
+        widget = new SmsPage(this.pairManager, this.tcpClient).createSmsPage();
+        break;
+      }
+
+      case "phone": {
+        widget = new PhonePage(
+          this.mainWindow!,
+          this.tcpClient,
+        ).createPhonePage();
+        break;
+      }
+
+      case "music": {
+        this.musicPage = new MusicPage(this.tcpClient);
+        widget = this.musicPage.createMusicPage();
+        break;
+      }
+
+      case "camera": {
+        const cameraPage = new CameraPage(this.tcpClient);
+        widget = cameraPage.createCameraPage();
+        break;
+      }
+
+      case "settings": {
+        widget = new SettingsPage().createSettingsPage(this.mainWindow!);
+        break;
+      }
+    }
+
+    if (!widget) {
+      return;
+    }
+
+    // Insert actual page into its existing container.
+    container.append(widget);
+
+    this.initializedPages.add(pageName);
+
+    print(`[UI] ${pageName} page initialized`);
+  }
+
+  private addLazyPage(
+    stack: Adw.ViewStack,
+    name: string,
+    title: string,
+    icon: string,
+  ): void {
+    // Empty container; actual page will be created later.
+    const container = new Gtk.Box({
+      orientation: Gtk.Orientation.VERTICAL,
+      hexpand: true,
+      vexpand: true,
+    });
+
+    stack.add_titled(container, name, title);
+
+    const page = stack.get_page(container);
+
+    if (page) {
+      page.set_icon_name(icon);
+    }
+
+    this.pageContainers.set(name, container);
   }
 
   private onActivate() {
@@ -990,12 +1071,8 @@ class SendMeApp {
   }
 
   private cleanup(): void {
-    if (this.sendPage) {
-      this.sendPage.cleanup();
-    }
-    if (this.discoveryService) {
-      this.discoveryService.stop();
-    }
+    this.sendPage?.cleanup();
+    this.discoveryService?.stop();
     this.musicPage?.cleanup();
   }
 

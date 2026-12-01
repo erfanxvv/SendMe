@@ -12,9 +12,14 @@ export class FileManager {
   private root: string;
 
   constructor() {
+
+
+    
     const downloads =
       GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) ??
       GLib.get_home_dir();
+
+      
 
     this.root = `${downloads}/SendMe`;
 
