@@ -1,5 +1,6 @@
 import Gio from "gi://Gio?version=2.0";
 import GLib from "gi://GLib?version=2.0";
+import { assetPath } from "./paths";
  
 export interface TrayOptions {
   iconPath: string; // absolute path to your .png
@@ -91,7 +92,9 @@ export class TrayIcon {
 
   private exportObjects(connection: Gio.DBusConnection): void {
     const dir = GLib.path_get_dirname(this.opts.iconPath);
-    const base = GLib.path_get_basename(this.opts.iconPath).replace(/\.png$/i, "");
+    // const base = GLib.path_get_basename(this.opts.iconPath).replace(/\.png$/i, "");
+    const base = assetPath("SendmeApp.png");
+     
 
     const sni: any = {
       Category: "ApplicationStatus",
